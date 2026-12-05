@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "mastra dev",
+    "dev": "node --import ./local-env.mjs ./node_modules/mastra/dist/index.js dev",
     "build": "mastra build",
     "start": "mastra start"
   },

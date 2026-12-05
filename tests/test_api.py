@@ -21,6 +21,23 @@ def test_two_clients_multiplayer():
                 y.send_json({'type':'chat','text':'Good luck!'});assert x.receive_json()['chat'][-1]['text']=='Good luck!';assert y.receive_json()['chat'][-1]['name']=='Bob'
     ROOMS.clear()
 
+def test_idle_player_advances_without_client_move(monkeypatch):
+    from backend import main
+    monkeypatch.setattr(main,'TURN_SECONDS',.25)
+    with TestClient(app) as c:
+        a=c.post('/api/create',json={'game':'spades'}).json()
+        with c.websocket_connect('/ws/'+a['code']) as ws:
+            ws.send_json({'token':a['token']})
+            ws.receive_json()
+            ws.send_json({'type':'start'})
+            deadline=ws.receive_json()['deadline']
+            ws.send_json({'type':'chat','text':'Hello'})
+            assert ws.receive_json()['deadline']==deadline
+            game=ws.receive_json()['game']
+            assert game['turn']==1 and 1<=game['bids'][0]<=13
+            assert any(event['kind']=='timeout' for event in game['events'])
+            ws.send_json({'type':'leave'})
+
 def test_public_match():
     ROOMS.clear()
     with TestClient(app) as c:

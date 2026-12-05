@@ -9,7 +9,7 @@ from backend.games import Game
 def isolated(tmp_path,monkeypatch):
     monkeypatch.setattr(coach_history,'ROOT',tmp_path);monkeypatch.setattr(main,'ROOT',tmp_path)
     # The static mount captured the original path at import; API tests don't need static files.
-    for key in ['DATABASE_URL','JACK_MASTRA_GENERATE_URL','GEMINI_API_KEY','GEMINI_MODEL','JACK_MASTRA_TOKEN']:
+    for key in ['DATABASE_URL','MASTRA_URL','JACK_MASTRA_GENERATE_URL','GEMINI_API_KEY','GEMINI_MODEL','JACK_MASTRA_TOKEN']:
         monkeypatch.delenv(key,raising=False)
     monkeypatch.setenv('JACK_REQUIRE_ACCOUNT','1');monkeypatch.setenv('JACK_SECURE_COOKIE','0')
     accounts.limits.clear();main.ROOMS.clear()
@@ -93,6 +93,15 @@ def test_tutorial_socket_no_credit_or_bot_autoplay(isolated):
             ws.send_json({'type':'leave'})
         assert a['code'] not in main.ROOMS
 
+def test_display_name_uniqueness(isolated):
+    with TestClient(main.app) as c:
+        register(c,'FirstPlayer')
+        second=register(c,'SecondPlayer')
+        assert c.post('/api/jack/name',json={'name':'FIRSTPLAYER'}).status_code==409
+        changed=c.post('/api/jack/name',json={'name':'NewPlayer'}).json()['account']
+        assert changed['id']==second['id']
+        assert c.get('/api/jack/session').json()['account']['name']=='NewPlayer'
+
 def test_final_move_persists_before_broadcast(isolated):
     with TestClient(main.app) as c:
         register(c,'Finisher');a=c.post('/api/create',json={'game':'hearts'}).json();r=main.ROOMS[a['code']]
@@ -100,6 +109,7 @@ def test_final_move_persists_before_broadcast(isolated):
             ws.send_json({'token':a['token']});ws.receive_json();ws.send_json({'type':'start'});ws.receive_json()
             # Force a legal final trick for a deterministic completion test.
             g=r.game;g.hands=[['AS'],[],[],[]];g.turn=0;g.tricks=[3,3,3,3];g.table=[(1,'2S'),(2,'3S'),(3,'4S')];g.last_trick=[]
+            g.points=[95,20,45,65];g.hand_points=[5,0,11,10]
             ws.send_json({'type':'move','action':{'type':'play','card':'AS'}});m=ws.receive_json();assert m['game']['finished']
             assert r.saved
             assert c.get('/api/jack/stats').json()['games'][0]['played']==1
@@ -120,6 +130,8 @@ def test_mastra_gets_authenticated_history(isolated,monkeypatch):
         data=a.post('/api/jack/ask',json={'question':'What are my stats?','game':'spades'}).json();assert data['source']=='Mastra' and data['history_status']=='available'
         prompt=requests[-1][1]['json']['messages'][0]['content'];assert '"played": 1' in prompt and '"plays": 13' in prompt
         assert account['id'] not in prompt and 'long-password-demo' not in prompt
+        stale=a.post('/api/ask-jack',json={'message':'Teach me Euchre','code':'EXPIRED','token':'old'})
+        assert stale.status_code==200 and stale.json()['source']=='Mastra'
         report=a.post('/api/report',json={'code':sess['code'],'token':sess['token']}).json();assert report['source']=='Mastra'
         assert 'SERVER-VERIFIED PLAYER HISTORY' in requests[-1][1]['json']['messages'][0]['content']
 

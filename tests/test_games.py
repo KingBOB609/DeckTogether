@@ -12,6 +12,8 @@ def test_full_game(kind,difficulty):
             g.act(g.turn,g.bot_action(g.turn,difficulty))
         assert g.finished
         assert g.winners
+        if kind!='cheat':
+            assert g.hand_number>1
         assert not g.legal_actions(g.turn)
         if kind!='cheat': assert sum(g.tricks)==(5 if kind=='euchre' else 13)
 

@@ -10,8 +10,8 @@
       color: #fff;
       border: 1px solid #3ea36b;
       border-radius: 999px;
-      padding: 12px 18px;
-      font: 600 14px/1 system-ui, sans-serif;
+      padding: 14px 22px;
+      font: 700 16px/1.25 system-ui, sans-serif;
       cursor: pointer;
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
     }
@@ -211,25 +211,37 @@
     const ctx = detectPlayerContext();
 
     try {
-      const res = await fetch('/api/ask-jack', {
+      const res = await fetch((window.DECK_API||'').replace(/\/$/,'')+'/api/ask-jack', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: text,
           playerName: ctx.playerName,
-          gameKind: ctx.gameKind,
+          gameKind: typeof state!=='undefined' && state?.kind || ctx.gameKind,
+          ...(typeof state!=='undefined' && state?.game && typeof session!=='undefined' &&
+              session?.code===state.code && typeof ws!=='undefined' && ws?.readyState===WebSocket.OPEN
+            ? {code:session.code,token:session.token} : {}),
         }),
       });
       const data = await res.json();
+      if(!res.ok)throw new Error(data.detail||'Jack could not answer.');
       pending.remove();
       const toolLabel =
         data.toolsUsed && data.toolsUsed.length
           ? `Tools used: ${data.toolsUsed.join(', ')} · ${data.source}`
           : data.source || 'Ask Jack';
-      addMessage(data.reply || 'No response returned.', 'bot', toolLabel);
-    } catch {
+      const reply=addMessage(data.reply || 'No response returned.', 'bot', toolLabel);
+      if(data.voiceId && window.jackReplyAudio){
+        const listen=document.createElement('button');
+        listen.type='button';
+        listen.textContent='Listen';
+        listen.setAttribute('aria-label','Listen to Jack’s reply');
+        reply.append(listen);
+        window.jackReplyAudio(listen,data.voiceId,data.reply);
+      }
+    } catch (err) {
       pending.remove();
-      addMessage('Could not reach Jack right now. Make sure both servers are running.', 'bot');
+      addMessage(err.message||'Could not reach Jack right now.', 'bot');
     }
   }
 

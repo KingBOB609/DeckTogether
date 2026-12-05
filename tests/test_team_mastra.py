@@ -39,6 +39,23 @@ def fake(monkeypatch,handler):
     monkeypatch.setattr(coach_bridge.httpx,'AsyncClient',Fake)
     return calls
 
+def test_reply_narration_requires_owner_and_reuses_audio(team,monkeypatch):
+    fake(monkeypatch,lambda url,params:{'text':'Follow suit.'})
+    spoken=[]
+    async def synthesize(text):
+        spoken.append(text)
+        return b'mock mp3'
+    monkeypatch.setattr(main,'synthesize',synthesize)
+    with TestClient(main.app) as alice, TestClient(main.app) as bob:
+        user(alice,'Alice');user(bob,'Bob')
+        reply=alice.post('/api/ask-jack',json={'message':'How do I play?'}).json()
+        payload={'reply_id':reply['voiceId']}
+        assert bob.post('/api/ask-jack/voice',json=payload).status_code==403
+        for _ in range(2):
+            audio=alice.post('/api/ask-jack/voice',json=payload)
+            assert audio.headers['content-type']=='audio/mpeg' and audio.content==b'mock mp3'
+        assert spoken==['Follow suit.']
+
 def test_workflow_contract_and_prior_rounds(team,monkeypatch):
     calls=fake(monkeypatch,lambda u,k:{'result':{'text':'Your teamwork improved.','keyDecisions':['lead'],'pbmPrinciples':['Knowledge'],'learningGoal':'Practice bids','historyComparison':{'count':1},'verified':True,'usedGemini':True}})
     with TestClient(main.app) as c:

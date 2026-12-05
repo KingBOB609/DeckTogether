@@ -5,6 +5,7 @@ from collections import Counter
 SUITS = 'SHDC'
 RANKS = '23456789TJQKA'
 GAMES = {'spades': 'Spades', 'hearts': 'Hearts', 'euchre': 'Euchre', 'cheat': 'BS (Cheat)'}
+TARGET = {'spades': 500, 'hearts': 100, 'euchre': 10}
 LESSONS = {'spades': 'Teamwork and planning', 'hearts': 'Risk awareness and adaptability',
            'euchre': 'Cooperation and calculated risk', 'cheat': 'Evaluating claims and communication'}
 
@@ -19,18 +20,30 @@ class Game:
         if kind not in GAMES: raise ValueError('Unknown game')
         self.kind = kind
         self.rng = rng or random.Random()
+        self.points = [0]*4
+        self.hand_number = 0
+        self.events = []
+        self.winners = []
+        self.finished = False
+        self.metrics = [dict(plays=0, partner_already_winning=0, overtakes_partner=0, challenges=0, successful_challenges=0, truthful_plays=0, bluffs=0) for _ in range(4)]
+        self.note('Game started.', 'start')
+        self.deal()
+
+    def deal(self):
+        kind = self.kind
+        self.hand_number += 1
         self.hands = [[], [], [], []]
         cards = deck(kind == 'euchre'); self.rng.shuffle(cards)
         n = 5 if kind == 'euchre' else 13
         for i in range(4): self.hands[i] = sorted(cards[i*n:(i+1)*n], key=lambda c:(SUITS.index(c[1]),value(c)))
-        self.turn = 0; self.phase = 'bid' if kind == 'spades' else 'trump' if kind == 'euchre' else 'play'
+        self.turn = (self.hand_number-1)%4; self.phase = 'bid' if kind == 'spades' else 'trump' if kind == 'euchre' else 'play'
         self.trump = 'S' if kind == 'spades' else None
-        self.bids = [None]*4; self.tricks = [0]*4; self.points = [0]*4
-        self.table = []; self.last_trick = []; self.events = []; self.winners = []; self.finished = False
+        self.bids = [None]*4; self.tricks = [0]*4; self.hand_points = [0]*4
+        self.table = []; self.last_trick = []
         self.broken = False; self.pile = []; self.claim_index = 0; self.last_claim = None; self.maker = None
-        self.metrics = [dict(plays=0, partner_already_winning=0, overtakes_partner=0, challenges=0, successful_challenges=0, truthful_plays=0, bluffs=0) for _ in range(4)]
         if kind == 'hearts': self.turn = next(i for i,h in enumerate(self.hands) if '2C' in h)
-        self.note('Game started.', 'start')
+        if self.hand_number>1:
+            self.note(f'Hand {self.hand_number} dealt.', 'deal')
 
     def note(self, text, kind='event', **data):
         self.events.append(dict(seq=len(self.events)+1, text=text, kind=kind, timestamp=time.time(), **data))
@@ -92,7 +105,7 @@ class Game:
         self.turn=(seat+1)%4
         if len(self.table)==4:
             winner=self.trick_winner(); self.tricks[winner]+=1; self.turn=winner
-            if self.kind=='hearts': self.points[winner]+=sum((c[1]=='H')+13*(c=='QS') for _,c in self.table)
+            if self.kind=='hearts': self.hand_points[winner]+=sum((c[1]=='H')+13*(c=='QS') for _,c in self.table)
             self.last_trick=self.table[:]; self.table=[]
             self.note(f'Seat {winner+1} wins the trick.','trick',seat=winner)
             if not any(self.hands): self.finish()
@@ -116,22 +129,35 @@ class Game:
         if self.kind=='spades':
             for a,b in [(0,2),(1,3)]:
                 bid=self.bids[a]+self.bids[b]; won=self.tricks[a]+self.tricks[b]
-                self.points[a]=self.points[b]=10*bid+won-bid if won>=bid else -10*bid
+                score = -10*bid
+                if won >= bid:
+                    score = 10*bid+won-bid
+                self.hand_points[a]=self.hand_points[b]=score
         elif self.kind=='euchre':
             a=self.maker; b=(a+2)%4; n=self.tricks[a]+self.tricks[b]
-            self.points[a]=self.points[b]=2 if n==5 else 1 if n>=3 else 0
-            self.points[(a+1)%4]=self.points[(a+3)%4]=2 if n<3 else 0
-        elif self.kind=='hearts' and 26 in self.points:
-            self.points=[0 if p==26 else 26 for p in self.points]
+            self.hand_points[a]=self.hand_points[b]=2 if n==5 else 1 if n>=3 else 0
+            self.hand_points[(a+1)%4]=self.hand_points[(a+3)%4]=2 if n<3 else 0
+        elif self.kind=='hearts' and 26 in self.hand_points:
+            self.hand_points=[0 if p==26 else 26 for p in self.hand_points]
         if winners is None:
+            self.points = [total+delta for total,delta in zip(self.points,self.hand_points)]
             best=(min if self.kind=='hearts' else max)(self.points); winners=[i for i,p in enumerate(self.points) if p==best]
+            reached = max(self.points)>=TARGET[self.kind]
+            tied = len(winners)>(1 if self.kind=='hearts' else 2)
+            self.note(f'Hand {self.hand_number} complete. Scores: '+', '.join(map(str,self.points)), 'hand_score')
+            if not reached or tied:
+                self.deal()
+                return
         self.winners=winners; self.finished=True; self.phase='finished'
         self.note('Game finished. '+('Tie game.' if len(winners)==4 else 'Winner: '+', '.join(f'Seat {i+1}' for i in winners)), 'finish')
 
     def bot_action(self, seat, difficulty):
         actions=self.legal_actions(seat)
         if not actions: return None
-        if difficulty=='easy': return self.rng.choice(actions)
+        if difficulty=='easy':
+            if self.phase=='bid':
+                return {'type':'bid','value':self.rng.randint(1,4)}
+            return self.rng.choice(actions)
         h=self.hands[seat]
         if self.phase=='bid':
             est=sum(c[1]=='S' and value(c)>=7 or value(c)>=11 for c in h)
@@ -161,7 +187,7 @@ class Game:
 
     def view(self, seat):
         return dict(kind=self.kind, phase=self.phase, turn=self.turn, hand=self.hands[seat][:], counts=[len(h) for h in self.hands],
-                    table=self.table, last_trick=self.last_trick, bids=self.bids, tricks=self.tricks, points=self.points,
+                    table=self.table, last_trick=self.last_trick, bids=self.bids, tricks=self.tricks, points=self.points, hand_number=self.hand_number,
                     trump=self.trump, finished=self.finished,winners=self.winners,actions=self.legal_actions(seat),
                     claim_rank=RANKS[self.claim_index],pile_count=len(self.pile),
                     events=self.events[-400:], metrics=self.metrics[seat] if self.finished else None)

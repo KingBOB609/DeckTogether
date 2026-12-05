@@ -7,3 +7,60 @@ body.jack .jack-invite-notifications{position:fixed;right:20px;bottom:96px;max-w
 body.jack #room .jack-table-stage #table:has(.played){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto auto auto;gap:4px;align-items:center;justify-items:center;padding:8px 85px}body.jack #room #table .center-info{grid-area:2/2;align-self:center;font-size:.8rem}body.jack #room #table .played[data-position=north]{grid-area:1/2}body.jack #room #table .played[data-position=west]{grid-area:2/1}body.jack #room #table .played[data-position=east]{grid-area:2/3}body.jack #room #table .played[data-position=south]{grid-area:3/2}body.jack #room #table .played{color:#fff;min-width:0;overflow-wrap:anywhere}body.jack .jack-slide-card{animation:jack-slide .25s ease-out}@keyframes jack-slide{from{opacity:0;transform:translateY(-18px) scale(.82)}to{opacity:1;transform:none}}body.jack .jack-shuffling:after{content:'🂠  🂠  🂠';position:absolute;inset:0;display:grid;place-items:center;background:#512888cc;border-radius:20px;z-index:5;color:#fff;font-size:2.6rem;pointer-events:none;animation:jack-shuffle .65s ease-out both}@keyframes jack-shuffle{0%{opacity:0;transform:scale(.9)}25%{opacity:1;transform:scale(1)}70%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1.05)}}body.jack.jack-reduced .jack-shuffling:after{display:none}body.jack.jack-reduced .jack-slide-card{animation:none}@media(max-width:650px){body.jack #room .jack-table-stage #table:has(.played){padding:6px 10px}}
 
 body.jack .jack-tile .jack-symbol{font-size:clamp(1.4rem,2.9vw,2.8rem);max-width:100%;overflow-wrap:anywhere}
+
+body.jack .jack-table-stage #hand {
+  grid-column: 1 / -1;
+  grid-row: 4;
+  width: 100%;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 0;
+}
+body.jack #room #hand .card {width:clamp(40px,5vw,62px);height:clamp(60px,7vw,88px);flex:none}
+body.jack #room #hand .card:disabled {
+  opacity:1;
+  color:#42464c;
+  background:repeating-linear-gradient(135deg,#d9dbdd 0 6px,#cdd0d3 6px 8px);
+  border:2px dashed #64696f;
+  box-shadow:none;
+  cursor:not-allowed;
+}
+body.jack.jack-skin-dark #room #hand .card:disabled {
+  color:#e1e3e5;
+  background:repeating-linear-gradient(135deg,#45484c 0 6px,#505459 6px 8px);
+  border-color:#aeb3b8;
+}
+body.jack .jack-turn-clock {font-variant-numeric:tabular-nums}
+body.jack .jack-home img {mix-blend-mode:normal}
+.jack-friends-icon {display:inline-block;position:relative;width:1.5em;height:1.4em}
+.jack-friends-icon::before,.jack-friends-icon::after {
+  content:'';position:absolute;inset:0 20% 0 0;
+  background:radial-gradient(circle at 50% 25%,currentColor 0 21%,transparent 23%),
+    radial-gradient(ellipse 66% 78% at 50% 105%,currentColor 0 63%,transparent 65%);
+}
+.jack-friends-icon::before {transform:translate(28%,-9%);opacity:.45}
+@media(max-width:700px){
+  body.jack #room .jack-table-stage #table:has(.played){padding:8px}
+  body.jack .jack-table-stage .player[data-position=south]{grid-column:1/-1}
+  body.jack .jack-table-stage .player[data-position=east]{grid-area:1/3}
+  body.jack .jack-table-stage .player[data-position=north]{grid-area:1/2}
+  body.jack .jack-table-stage .player[data-position=west]{grid-area:1/1}
+  body.jack .jack-table-stage{grid-template-columns:repeat(3,minmax(0,1fr))}
+  body.jack #room .jack-table-stage #table{grid-column:1/-1}
+}
+
+body.jack .jack-shuffling:after {display:none}
+.jack-shuffle-deck {position:absolute;top:42%;left:50%;pointer-events:none;z-index:3;display:none}
+.jack-shuffling .jack-shuffle-deck {display:block}
+.jack-shuffle-deck span {position:absolute;width:36px;height:52px;border-radius:5px;
+  border:2px solid white;background:repeating-linear-gradient(45deg,#512888 0 3px,#9578b5 3px 5px);
+  animation:jack-mix .55s both;--offset:-32px;--angle:-15deg}
+.jack-shuffle-deck span:nth-child(2) {--offset:32px;--angle:16deg}
+.jack-shuffle-deck span:nth-child(3) {--offset:-9px;--angle:6deg}
+@keyframes jack-mix {
+  0% {transform:translate(-50%,-50%);opacity:0}
+  20%,65% {transform:translate(calc(-50% + var(--offset)),-65%) rotate(var(--angle));opacity:1}
+  45%,85% {transform:translate(-50%,-50%);opacity:1}
+  100% {transform:translate(-50%,-50%);opacity:0}
+}

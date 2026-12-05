@@ -1,5 +1,5 @@
 """Same-origin account sessions with server-side identity; no password or session token exposed to the coach."""
-import base64, hashlib, hmac, os, re, secrets, time, threading
+import base64, hashlib, hmac, os, re, secrets, sqlite3, time, threading
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 from . import coach_history as h, coach_bridge
@@ -50,6 +50,7 @@ def issue(db,p,resp,uid):
 class Credentials(BaseModel):
     name:str='';email:str;password:str
 class Avatar(BaseModel):avatar:str
+class DisplayName(BaseModel):name:str
 class Relation(BaseModel):target:str;relation:str
 class Question(BaseModel):question:str;game:str='';coach_identity:str=''
 @router.get('/session')
@@ -83,6 +84,22 @@ def logout(req:Request,resp:Response):
     with h.database() as (db,p):
         schema(db);db.execute(f'DELETE FROM jack_sessions WHERE token_hash={p}',(digest(req.cookies.get(COOKIE,'')),))
     resp.delete_cookie(COOKIE,path='/');return {'ok':True}
+@router.post('/name')
+def rename(data:DisplayName,req:Request):
+    check_origin(req)
+    account=current(req)
+    name=data.name.strip()
+    if not re.fullmatch(r'[A-Za-z0-9_ -]{3,25}',name):
+        raise HTTPException(400,'Use 3–25 letters, numbers, spaces, underscores or hyphens.')
+    try:
+        with h.database() as (db,p):
+            db.execute(f'UPDATE jack_accounts SET name={p}, name_key={p} WHERE id={p}',(name,name.lower(),account['id']))
+    except Exception as exc:
+        if isinstance(exc,sqlite3.IntegrityError) or getattr(exc,'sqlstate',None)=='23505':
+            raise HTTPException(409,'That display name is taken.') from exc
+        raise
+    return {'account':dict(account,name=name)}
+
 @router.post('/avatar')
 def avatar(data:Avatar,req:Request):
     check_origin(req);a=current(req);v=data.avatar
