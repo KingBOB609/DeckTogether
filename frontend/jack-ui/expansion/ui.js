@@ -1,6 +1,8 @@
 /* Variable-seat casual games. No client-generated cards or scores. */
 (()=>{'use strict';
 const R=window.JACK_EXPANSION_RULES;
+const controls=window.JACK_GAME_CONTROLS;
+let bidChoice={key:'',level:null,mode:null};
 const base=(window.DECK_API||'').replace(/\/$/,'')+'/api/expansion';
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};
 const box=(tag,children,cls)=>{const e=el(tag,undefined,cls);e.append(...children);return e};
@@ -11,7 +13,7 @@ const request=async(path,body)=>{const r=await fetch(base+path,{credentials:'sam
 let previousVisual=null;let page,owner=null,data=null,timer=null,busy=false,polling=false,serial=0,key='',chosen=[],notice=null,lastError='',returnToPlay=()=>{},historyData=[],boardSelection=null;
 const sessionKey='jackExpansionRoom';
 function save(){if(data&&owner)sessionStorage.setItem(sessionKey,JSON.stringify({code:data.code,owner}));else sessionStorage.removeItem(sessionKey)}
-function stop(){window.JACK_AUDIO?.stopExpansion();previousVisual=null;clearTimeout(timer);timer=null;serial++;data=null;key='';chosen=[];boardSelection=null;busy=false;polling=false;save()}
+function stop(){bidChoice={key:'',level:null,mode:null};window.JACK_AUDIO?.stopExpansion();previousVisual=null;clearTimeout(timer);timer=null;serial++;data=null;key='';chosen=[];boardSelection=null;busy=false;polling=false;save()}
 function active(){return !!data}
 function getSaved(id){try{const x=JSON.parse(sessionStorage.getItem(sessionKey)||'null');return x?.owner===id?x:null}catch{return null}}
 function status(s){lastError=s;if(notice)notice.textContent=s}
@@ -27,6 +29,45 @@ async function send(path,body){if(busy||!data)return;const token=++serial;clearT
 async function leave(){if(busy||!data)return;if(data.game&&!data.game.finished&&!confirm('Leave this table? An unfinished match records a casual forfeit.'))return;++serial;clearTimeout(timer);busy=true;try{await request('/leave',{code:data.code});stop();status('');returnToPlay()}catch(e){if(e.status===404||e.status===403){stop();returnToPlay()}else status(e.message)}finally{busy=false;schedule()}}
 function card(c,onClick,disabled=false,selected=false){let text=String(c),cls='expansion-card';const raw=text;if(/^[2-9TJQKA][SHDC]\d?$/.test(text)){cls+=/[HD]/.test(text)?' red':'';text=(text[0]==='T'?'10':text[0])+({S:'♠',H:'♥',D:'♦',C:'♣'})[text[1]]}else if(/^[RBYG]\d{2}\d$/.test(text)){cls+=' phase-'+text[0];text=text[0]+Number(text.slice(1,3))}else if(/^W\d$/.test(text))text='Wild';else if(/^X\d$/.test(text))text=data?.kind==='phase-10'?'Skip':'Joker';else if(data?.kind==='tichu'&&['M','G','P','Z'].includes(c))text=({M:'Mah Jong',G:'Dog',P:'Phoenix',Z:'Dragon'})[c];else if(c==='?'){text='🂠';cls+=' back'}const e=onClick?b(text,onClick,cls):el('span',text,cls);if(/^[2-9TJQKA][SHDC]\d?$/.test(raw)){e.replaceChildren(el('span',text,'jack-card-rank'),el('span',({S:'♠',H:'♥',D:'♦',C:'♣'})[raw[1]],'jack-card-suit'));}if(onClick){e.disabled=disabled;e.setAttribute('aria-pressed',String(selected));e.setAttribute('aria-label',text)}return e}
 function format(v){if(v==null)return el('span','—');if(Array.isArray(v)){if(!v.length)return el('span','—');return box('div',v.map((x,i)=>typeof x==='string'&&(/^[2-9TJQKA][SHDC]\d?$/.test(x)||x==='?'||/^[RBYG]\d{2}\d$|^[WX]\d$/.test(x))?card(x):Array.isArray(x)?box('div',[el('small',` ${i+1} `),format(x)],'expansion-subgroup'):format(x)),'expansion-values')}if(typeof v==='object')return box('div',Object.entries(v).map(([k,x])=>box('div',[el('strong',k+': '),format(x)],'expansion-subgroup')),'expansion-values');return el('span',String(v))}
+function scoreStrip(g){
+ const rows=controls.scoreboard(data.kind,g,data.players.length);
+ if(!rows.length)return null;
+ const strip=el('section',undefined,'jack-live-scoreboard');
+ strip.setAttribute('aria-label','Live team scores and bids');
+ for(const r of rows){
+   const names=r.members.map(i=>data.players[i]?.name||'Seat '+(i+1)).join(' & ');
+   const title=data.players.length===4?r.name:names;
+   const line=r.contract===null?r.total+' tricks':r.waiting?r.total+' tricks · '+r.contract+' bid so far':r.progress+' / '+r.contract+' contract tricks'+(r.total!==r.progress?' ('+r.total+' total)':'');
+   strip.append(box('div',[el('strong',title),el('small',data.players.length===4?names:'Individual scoring'),el('span',r.points+' points','jack-live-points'),el('span',line),el('small',r.description)],'panel jack-live-score '+r.color));
+ }
+ return strip;
+}
+function hogBidMenu(actions,act,g){
+ const key=data.code+':'+g.round+':'+g.phase+':'+g.turn;
+ if(bidChoice.key!==key)bidChoice={key,level:null,mode:null};
+ const available=actions.filter(a=>a.type==='bid');
+ if(bidChoice.level!==null&&!available.some(a=>a.level===bidChoice.level))bidChoice.level=null;
+ if(bidChoice.mode!==null&&!available.some(a=>a.mode===bidChoice.mode&&(bidChoice.level===null||a.level===bidChoice.level)))bidChoice.mode=null;
+ const wrap=el('section',undefined,'jack-hog-bidding');wrap.setAttribute('aria-label','Choose your Hog It Pig It bid');
+ wrap.append(el('h3','Place your bid'),el('p','Choose a level and a mode, then confirm. Pig It and Hog It remain available when legal.','muted'));
+ const levels=el('div',undefined,'jack-bid-row');levels.setAttribute('role','group');levels.setAttribute('aria-label','Bid level');
+ const specials=el('div',undefined,'jack-bid-row jack-bid-specials');specials.setAttribute('role','group');specials.setAttribute('aria-label','Special bids');
+ const modes=el('div',undefined,'jack-bid-row');modes.setAttribute('role','group');modes.setAttribute('aria-label','Bid mode');
+ const confirm=b('Confirm bid',()=>{const a=controls.legalBid(actions,bidChoice.level,bidChoice.mode);if(a)act(a)},'');
+ const lb=[],mb=[];
+ function update(){
+   for(const [level,node] of lb){node.disabled=!available.some(a=>a.level===level);node.setAttribute('aria-pressed',String(bidChoice.level===level))}
+   for(const [mode,node] of mb){node.disabled=!available.some(a=>a.mode===mode&&(bidChoice.level===null||a.level===bidChoice.level));node.setAttribute('aria-pressed',String(bidChoice.mode===mode))}
+   const exact=controls.legalBid(actions,bidChoice.level,bidChoice.mode);
+   confirm.disabled=!exact;confirm.textContent=exact?'Bid '+controls.levelName(bidChoice.level)+' · '+controls.modes[bidChoice.mode]:'Confirm bid';
+ }
+ for(const level of controls.levels){const node=b(controls.levelName(level),()=>{bidChoice.level=level;if(!controls.legalBid(actions,level,bidChoice.mode))bidChoice.mode=null;update()});lb.push([level,node]);(level<=6?levels:specials).append(node)}
+ for(const mode of controls.modeOrder){const node=b(controls.modes[mode],()=>{bidChoice.mode=mode;update()});mb.push([mode,node]);modes.append(node)}
+ const pass=actions.find(a=>a.type==='pass');
+ const passButton=b('Pass',()=>{if(pass)act(pass)});passButton.disabled=!pass;
+ wrap.append(el('strong','1. Bid level'),levels,specials,el('strong','2. High, low or trump suit'),modes,box('div',[confirm,passButton],'jack-bid-submit'));
+ update();return wrap;
+}
 function render(){if(data?.community_game)R[data.kind]=data.community_game;if(!page||!data||!R[data.kind])return;const g=data.game,r=R[data.kind];const previousChat=page.querySelector('#expansion-chat-input')?.value||'';const opened=page.querySelector('.expansion-rules')?.open;const activeAction=page.querySelector('#expansion-action-select')?.value;const focused=document.activeElement===page.querySelector('#expansion-chat-input');const oldLog=page.querySelector('.jack-expansion-side ol');const oldScroll=oldLog?.scrollTop;const wasAtBottom=!oldLog||oldLog.scrollHeight-oldLog.clientHeight-oldLog.scrollTop<24;const previous=previousVisual;page.replaceChildren(box('div',[box('div',[el('h1',r.name),el('p',r.category+' · Casual table · '+data.code+(r.creator?' · Created by '+r.creator:''))]),b('Leave table',leave)],'jack-pagehead'));
  notice=el('p',lastError,'error');notice.setAttribute('role','status');page.append(notice);
  const appearance=window.JACK_TABLE_APPEARANCE;
@@ -36,32 +77,36 @@ function render(){if(data?.community_game)R[data.kind]=data.community_game;if(!p
    const color=team===0?'jack-team-purple':team===1?'jack-team-red':team===2?'jack-team-teal':'';
    const avatar=appearance?.avatar(p?.bot?'🤖':p?.avatar||['♠','♥','♣','♦'][i%4])||el('span',p?.bot?'🤖':'👤','jack-avatar');
    avatar.classList.add('jack-seat-icon');
-   return box('section',[avatar,el('strong',p?p.name+(i===data.seat?' (you)':''):'Open seat'),el('small',(p?(p.bot?'AI opponent':p.online?'Online':'Offline'):'Waiting')+(team!==null?' · '+['Purple','Red','Teal'][team]+' Team':''),'muted'),...(g?[el('p','Score '+g.points[i]+' · '+g.counts[i]+' cards','muted')]:[]),...(g?.extra?.Tricks?[el('small',g.extra.Tricks[i]+' tricks','muted')]:[]),...(g?.extra?.Bids?.[i]!=null?[el('small',g.extra.Bids[i]===0?'Nil bid':'Bid '+g.extra.Bids[i],'muted')]:[])],'panel expansion-seat '+color+(g?.turn===i&&!g.finished?' current':''))
+   return box('section',[avatar,el('strong',p?p.name+(i===data.seat?' (you)':''):'Open seat'),el('small',(p?(p.bot?'AI opponent':p.online?'Online':'Offline'):'Waiting')+(team!==null?' · '+['Purple','Red','Teal'][team]+' Team':''),'muted'),...(g?[el('p','Score '+g.points[i]+' · '+g.counts[i]+' cards','muted')]:[]),...(g?.extra?.Tricks?[el('small',g.extra.Tricks[i]+' tricks','muted')]:[]),...(g?.extra?.Bids?.[i]!=null?[el('small',g.extra.Bids[i]===0?'Nil bid':'Bid '+g.extra.Bids[i],'muted')]:[]),...(g&&data.kind==='hog-it-pig-it'?[el('small','Bid: '+controls.bidLabel(g.extra?.['Player bids']?.[i]),'jack-player-bid')]:[])],'panel expansion-seat '+color+(g?.turn===i&&!g.finished?' current':''))
  }),'expansion-seats');
  const main=el('div',undefined,'jack-expansion-main'),side=el('aside',undefined,'jack-expansion-side');
- const workspace=box('div',[main,side],'jack-expansion-workspace');page.append(workspace);if(!g)main.append(players);
+ const workspace=box('div',[main,side],'jack-expansion-workspace');if(g){const strip=scoreStrip(g);if(strip)page.append(strip)}page.append(workspace);if(!g)main.append(players);
  if(!g){main.append(panel('Waiting room',el('p','Share table code '+data.code+' with signed-in friends.'),b('Copy code',()=>navigator.clipboard.writeText(data.code).catch(()=>status('Code: '+data.code))),...(data.host?[b('Start; fill open seats with bots',()=>send('/start',{}),'')]:[])))}else{
  const result=g.finished?(g.winners.length?g.winners.map(i=>data.players[i]?.name||'Seat '+(i+1)).join(', ')+' · Winner(s)':'Draw / no winner'):(g.actions.length?'Your move':g.turn===null?'Waiting for a legal move':'Waiting for '+(data.players[g.turn]?.name||'another player'));
  const actions=g.actions||[];if(boardSelection?.type==='card'&&!actions.some(a=>a.card===boardSelection.card||a.cards?.includes(boardSelection.card)||a.rank===boardSelection.card?.[0]||a.groups?.some(gr=>gr.cards?.includes(boardSelection.card))))boardSelection=null;
  const act=a=>send('/move',{action:a,revision:data.revision});const choose=s=>{boardSelection=s;render()};
  const layout=window.JACK_TABLES.render(data,card,format,boardSelection,choose,act);
- const omitted=new Set(layout.used||[]);
+ const omitted=new Set(layout.used||[]);if(data.kind==='hog-it-pig-it')omitted.add('Player bids');
  const extra=box('div',Object.entries(g.extra||{}).filter(([k])=>!omitted.has(k)).map(([k,v])=>box('section',[el('strong',k),format(v)],'expansion-extra')),'expansion-extras');
  const discard=panel('Table · '+g.phase+' · Round '+g.round,el('p',result),window.JACK_TABLES.seated(data,players,layout.board,card),extra);
  if(layout.hint)discard.append(el('p',layout.hint,'expansion-note'));
  const hand=panel(['slap-jack','egyptian-rat-slap','beggar-my-neighbor'].includes(data.kind)?'Your face-down pile':'Your cards');
  const passing=g.phase==='pass'&&actions.some(a=>a.type==='pass_cards');const multi=passing||(data.kind==='cheat'&&g.phase==='play'&&actions.length);
  const selectedCard=boardSelection?.type==='card'?boardSelection.card:null;
- const cardMoves=c=>actions.filter(a=>a.card===c||a.cards?.includes(c)||a.rank===c?.[0]||a.groups?.some(group=>group.cards?.includes(c)));
- hand.append(box('div',g.hand.map(c=>{const matching=cardMoves(c);return card(c,()=>{if(multi){if(chosen.includes(c))chosen=chosen.filter(x=>x!==c);else if(chosen.length<(passing?3:4))chosen.push(c);render();return}if(matching.length===1&&!layout.chooseCard)act(matching[0]);else choose(selectedCard===c?null:{type:'card',card:c})},!multi&&!matching.length,multi?chosen.includes(c):selectedCard===c)}),'expansion-hand'));
+ const cardMoves=c=>controls.matches(actions,c);
+ const sortable=['spades','hearts','euchre','hog-it-pig-it','rat','german-whist','pitch','whist','oh-hell','bridge','piquet','pinochle','kings-corner','crazy-eights','president','cheat','go-fish','gin-rummy','rummy','500','canasta','big-two','scopa','palace','ninety-nine','cribbage'].includes(data.kind)||data.community_game?.archetype==='trick_taking';
+ const handCards=sortable?controls.sortedHand(g.hand,appearance?.preferences()?.handOrder,data.kind==='kings-corner'):g.hand;
+ const direct=controls.directActions(actions,handCards,layout.chooseCard);
+ hand.append(box('div',handCards.map(c=>{const matching=cardMoves(c);return card(c,()=>{if(multi){if(chosen.includes(c))chosen=chosen.filter(x=>x!==c);else if(chosen.length<(passing?3:4))chosen.push(c);render();return}if(matching.length===1&&!layout.chooseCard)act(matching[0]);else choose(selectedCard===c?null:{type:'card',card:c})},!multi&&!matching.length,multi?chosen.includes(c):selectedCard===c)}),'expansion-hand'));
  if(multi){const submit=b(passing?'Pass selected cards ('+chosen.length+'/3)':'Claim '+chosen.length+' selected card(s)',()=>{const action=passing?actions.find(a=>a.type==='pass_cards'&&a.cards.every(c=>chosen.includes(c))):{type:'claim',cards:chosen.slice()};if(action)send('/move',{action,revision:data.revision})},'');submit.disabled=passing?chosen.length!==3:!chosen.length;hand.append(submit)}
+ else if(data.kind==='hog-it-pig-it'&&g.phase==='bid'&&actions.length){hand.append(hogBidMenu(actions,act,g));}
  else{
-  const visible=selectedCard?actions.filter(a=>cardMoves(selectedCard).includes(a)):actions;
+  const visible=(selectedCard?actions.filter(a=>cardMoves(selectedCard).includes(a)||(data.kind==='kings-corner'&&a.type==='end')):actions).filter(a=>!direct.has(a));
   if(selectedCard)hand.append(b('Clear selection',()=>choose(null)));
   const displayed=layout.handled?visible.filter(a=>!layout.handled(a)):visible;
-  if(displayed.length<=36)hand.append(box('div',displayed.map(a=>b(a.label,()=>act(a),'jack-secondary')),'expansion-actions'));
-  else{const select=el('select');select.id='expansion-action-select';select.setAttribute('aria-label','Choose legal action');for(const [i,a] of displayed.entries()){const o=el('option',a.label);o.value=i;select.append(o)}hand.append(box('div',[select,b('Play selected action',()=>act(displayed[Number(select.value)]),'')],'jack-tools'))}
-  if(layout.handled){const fallback=el('details');fallback.append(el('summary','All legal moves (alternative controls)'));const list=el('select');actions.forEach((a,i)=>{const o=el('option',a.label);o.value=i;list.append(o)});if(actions.length)fallback.append(list,b('Play selected move',()=>act(actions[Number(list.value)])));hand.append(fallback)}
+  if(displayed.length&&displayed.length<=36)hand.append(box('div',displayed.map(a=>b(a.label,()=>act(a),'jack-secondary')),'expansion-actions'));
+  else if(displayed.length){const select=el('select');select.id='expansion-action-select';select.setAttribute('aria-label','Choose legal action');for(const [i,a] of displayed.entries()){const o=el('option',a.label);o.value=i;select.append(o)}hand.append(box('div',[select,b('Play selected action',()=>act(displayed[Number(select.value)]),'')],'jack-tools'))}
+  if(layout.handled&&data.kind!=='kings-corner'&&actions.some(a=>!direct.has(a))){const fallback=el('details');fallback.append(el('summary','All legal moves (alternative controls)'));const list=el('select');const alternatives=actions.filter(a=>!direct.has(a));alternatives.forEach((a,i)=>{const o=el('option',a.label);o.value=i;list.append(o)});if(alternatives.length)fallback.append(list,b('Play selected move',()=>act(alternatives[Number(list.value)])));hand.append(fallback)}
  }
  if(g.finished){const award=el('div');hand.append(award);window.JACK_SOLANA?.mountExpansion(award,data.match_id);hand.append(b('Return to game selection',leave,''));}main.append(discard,hand);
  const listen=b('▶ Listen',()=>{});listen.disabled=!g.events.length;

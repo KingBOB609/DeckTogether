@@ -157,7 +157,7 @@ class Rat(TrickGame):
 class HogPig(TrickGame):
     bowers=True
     def start(self):
-        self.start_round();self.setup();self.deal(6,[c for c in deck() if c[0] in '9TJQKA']);self.phase='bid';self.bid=0;self.maker=None;self.special='';self.bidding=0
+        self.start_round();self.setup();self.deal(6,[c for c in deck() if c[0] in '9TJQKA']);self.phase='bid';self.bid=0;self.maker=None;self.special='';self.bidding=0;self.player_bids=[None]*self.n
     def actions(self,i):
         if self.phase=='bid':
             out=[action('bid',f'{m} {x if x<7 else "Pig It" if x==7 else "Hog It"}',level=x,mode=m) for x in range(self.bid+1,9) for m in ['high','low',*SUITS]]
@@ -170,6 +170,12 @@ class HogPig(TrickGame):
     def apply(self,i,a):
         if self.phase=='bid':
             if a['type']=='bid':self.bid=a['level'];self.maker=i;self.mode=a['mode'] if a['mode'] in ('high','low') else 'high';self.trump=a['mode'] if a['mode'] in SUITS else None
+            if a['type']=='bid':
+                self.player_bids[i]={'level':a['level'],'mode':a['mode']}
+                self.note(f"Seat {i+1} bid {a['label']}.")
+            else:
+                self.player_bids[i]={'pass':True}
+                self.note(f'Seat {i+1} passed.')
             self.bidding+=1;self.advance()
             if self.bidding==4:
                 if self.bid==7:self.phase='give';self.turn=(self.maker+2)%4
@@ -188,4 +194,4 @@ class HogPig(TrickGame):
         if self.phase=='bid':
             a=self.legal(i);normal=[x for x in a if x['type']=='bid' and x['level']<=3];return self.rng.choice(normal) if normal else a[-1]
         return super().bot(i)
-    def public(self):return dict(super().public(),Bid=self.bid,Maker=self.maker+1 if self.maker is not None else None)
+    def public(self):return dict(super().public(),Bid=self.bid,Maker=self.maker+1 if self.maker is not None else None,**{'Player bids':[dict(b) if b is not None else None for b in self.player_bids]})

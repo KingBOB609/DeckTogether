@@ -30,7 +30,7 @@ function render(d,card,format,selected,choose,act){
  function slot(label,c,a,sel,marked=false){return actionButton(label,[top(c),el('small',label)],a,sel,marked)}
  if(kind==='kings-corner'){
   const k=window.JACK_BOARDS.kings(d,card,selected,choose,act);
-  return {board:k,used:['Cross piles (1–4), corners (5–8)'],chooseCard:true,hint:'Select a card or a pile, then a highlighted destination. Draw from the center stock.'};
+  return {board:k,used:['Cross piles (1–4), corners (5–8)'],chooseCard:true,handled:a=>['play','merge','draw'].includes(a.type),hint:'Select a card or a pile, then a highlighted destination. Draw from the center stock.'};
  }
  if(kind==='solitaire'){
   const cols=get('Tableau',[]),found=get('Foundations',{}),waste=get('Waste',[]),wsize=get('Waste size',waste.length);
