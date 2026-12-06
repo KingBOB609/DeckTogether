@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 import httpx
 from .games import Game, GAMES, LESSONS
+from .robot_names import robot_name
 from . import coach_history as _jack_history, match_records as _jack_matches
 from .game_rules import RULES, RULE_INSTRUCTION
 from . import ranked as _rank, archive as _archive
@@ -75,6 +76,7 @@ class Auth(BaseModel):
     token:str
 class Voice(Auth):
     event:int|None=None
+    end_event:int|None=None
     log:bool=False
     offset:int=0
 class AskJack(BaseModel):
@@ -106,6 +108,7 @@ async def synthesize(text):
                 headers={'xi-api-key':key,'Accept':'audio/mpeg'},
                 json={'text':text,'model_id':os.getenv('ELEVENLABS_MODEL') or 'eleven_multilingual_v2'})
             response.raise_for_status()
+            if not response.content:raise HTTPException(502,'ElevenLabs returned empty audio.')
             return response.content
     except httpx.HTTPError as exc:
         raise HTTPException(502,'ElevenLabs could not generate narration.') from exc
@@ -139,7 +142,7 @@ async def broadcast(r):
         if p and p.ws:
             try:
                 await p.ws.send_json(dict(type='state',code=r.code,kind=r.kind,difficulty=r.difficulty,public=r.public,seat=i,host=r.host,match_format=r.match_format,ranked=r.ranked,ranked_result=r.ranked_result,rank_reason=r.rank_reason,rank_paused=bool(r.ranked and r.game and not r.game.finished and any(not x or not x.ws for x in r.players)),
-                    players=[dict(name=x.name,bot=x.bot,online=bool(x.ws) or x.bot,avatar=getattr(x,"avatar",None)) if x else None for x in r.players],
+                    players=[dict(name=x.name,bot=x.bot,online=bool(x.ws) or x.bot,avatar="🤖" if x.bot else getattr(x,"avatar",None)) if x else None for x in r.players],
                     tutorial=_jack_tutorials.view(r.game) if r.tutorial and r.game else None,
                     game=r.game.view(i) if r.game else None,deadline=r.deadline,chat=r.chat[-40:]))
             except Exception:
@@ -291,7 +294,7 @@ async def leave_seat(r,i,reason='left_table'):
         r.game.note(f'Seat {i+1} forfeited; a bot may finish the table.', 'forfeit',seat=i)
     pending=r.disconnect_tasks.pop(i,None)
     if pending and pending is not asyncio.current_task():pending.cancel()
-    r.players[i]=Player(f'Bot {i+1}',bot=True) if r.game else None
+    r.players[i]=Player(robot_name(r.players),bot=True) if r.game else None
     active=[k for k,x in enumerate(r.players) if x and not x.bot]
     if not active:
         ROOMS.pop(r.code,None)
@@ -316,7 +319,7 @@ async def disconnect_after(r,i,p):
         await asyncio.sleep(15)
 
 @app.get('/api/health')
-def health(): return {'ok':True,'version':'1.6.5','mastra':bool(_jack_bridge.agent_url()),'mastra_workflow':bool(_jack_bridge.workflow_url()),'gemini':bool(os.getenv('GEMINI_API_KEY') and os.getenv('GEMINI_MODEL')),'elevenlabs':bool(os.getenv('ELEVENLABS_API_KEY') and os.getenv('ELEVENLABS_VOICE_ID')),'tiger_data':bool(os.getenv('DATABASE_URL'))}
+def health(): return {'ok':True,'version':'1.6.6','mastra':bool(_jack_bridge.agent_url()),'mastra_workflow':bool(_jack_bridge.workflow_url()),'gemini':bool(os.getenv('GEMINI_API_KEY') and os.getenv('GEMINI_MODEL')),'elevenlabs':bool(os.getenv('ELEVENLABS_API_KEY') and os.getenv('ELEVENLABS_VOICE_ID')),'tiger_data':bool(os.getenv('DATABASE_URL'))}
 
 # Public aggregate analytics; keep SQL and cache logic in its own module.
 from .analytics import router as analytics_router
@@ -445,7 +448,7 @@ async def socket(ws:WebSocket,code:str):
                     elif typ=='start':
                         if i!=r.host or r.game: raise ValueError('Only the host can start a waiting room.')
                         for k,x in enumerate(r.players):
-                            if x is None:r.players[k]=Player(f'Bot {k+1}',bot=True)
+                            if x is None:r.players[k]=Player(robot_name(r.players),bot=True)
                         r.game=_jack_tutorials.start(r.kind) if r.tutorial else Game(r.kind,match_format=r.match_format,standard=True)
                         if not r.tutorial and not await asyncio.to_thread(_jack_matches.checkpoint,r):
                             r.game=None
@@ -626,7 +629,10 @@ async def voice(req:Voice):
     r=get_room(req.code); i=seat_for(r,req.token)
     if req.log:
         if not r.game:raise HTTPException(409,'No active game')
-        text='\n'.join(e['text'] for e in r.game.events[-400:] if req.event is None or e['seq']>=req.event);cache_key=('log',i,r.game.events[-1]['seq'],req.event)
+        end=req.end_event if req.end_event is not None else r.game.events[-1]['seq']
+        if not 1<=end<=r.game.events[-1]['seq']:raise HTTPException(400,'Invalid log range')
+        events=[e for e in r.game.events if max(1,end-399,req.event or 1)<=e['seq']<=end]
+        text='\n'.join(e['text'] for e in events);cache_key=('log',i,end,req.event)
     elif req.event is None:
         if i not in r.reports: raise HTTPException(409,'Generate the report first')
         text=r.reports[i]['text']; cache_key=('report',i)

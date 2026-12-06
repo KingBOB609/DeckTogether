@@ -1,0 +1,34 @@
+/* v1.6.6: restore classic room proportions with modern boards and controls. */
+body.jack .jack-expansion-workspace{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(240px,1fr);gap:18px;align-items:start}
+body.jack .jack-expansion-main,body.jack .jack-expansion-side{min-width:0}
+body.jack .jack-expansion-side{position:sticky;top:16px}
+body.jack .jack-expansion-side .expansion-log{max-height:245px;overflow:auto;line-height:1.5}
+body.jack .jack-expansion-side ol li{cursor:pointer;padding:3px;border-radius:3px}
+body.jack .jack-expansion-side ol li:hover,body.jack .jack-expansion-side ol li:focus-visible{background:#a88ac92b;outline:1px solid #a88ac9}
+body.jack .jack-expansion-side .voice-toggle{display:flex;align-items:center;line-height:1.3;margin:9px 0}
+body.jack .jack-expansion-side .jack-voice-controls{gap:5px}
+body.jack .jack-expansion-side .jack-voice-controls button{padding:8px 10px;font-size:.85rem}
+body.jack .jack-expansion-side .jack-tools{gap:6px;margin:8px 0}
+body.jack .jack-expansion-side .jack-tools input{min-width:0;width:100%}
+body.jack .expansion-seat{align-items:center;text-align:center;padding:8px;gap:4px;overflow-wrap:anywhere}
+body.jack .expansion-seat .jack-seat-icon{width:40px;height:40px;object-fit:cover}
+body.jack .expansion-seat .muted{font-size:.78rem;margin:0}
+body.jack .expansion-seat.current .jack-seat-icon{outline:3px solid #28a56b;outline-offset:2px}
+body.jack .expansion-seat.current{outline:3px solid #28a56b}
+body.jack .jack-team-teal{background:#d7f2ea!important;color:#164638!important;border:1px solid #65ad99!important}
+body.jack .jack-team-teal .muted,body.jack .jack-team-teal small,body.jack .jack-team-purple small,body.jack .jack-team-red small{color:inherit!important}
+body.jack .jack-classic-seats{display:grid;grid-template-columns:minmax(90px,1fr) minmax(160px,2.6fr) minmax(90px,1fr);grid-template-rows:auto auto auto;gap:8px;align-items:center}
+body.jack .jack-classic-seats .jt-opponents,body.jack .jack-classic-seats .jt-own{display:contents}
+body.jack .jack-classic-seats .expansion-seat[data-relative="2"]{grid-area:1/2}
+body.jack .jack-classic-seats .expansion-seat[data-relative="1"]{grid-area:2/1}
+body.jack .jack-classic-seats .expansion-seat[data-relative="3"]{grid-area:2/3}
+body.jack .jack-classic-seats .expansion-seat[data-relative="0"]{grid-area:3/2;min-width:0}
+body.jack .jack-classic-seats .jack-expansion-felt{grid-area:2/2;width:100%;min-width:0;margin:0;box-sizing:border-box}
+body.jack .jack-upcard{display:flex;align-items:center;flex-direction:column;gap:4px;font-size:.8rem;color:white;z-index:2}
+body.jack dialog.jack-game-dialog{width:min(94vw,510px);max-height:90dvh;overflow:auto}
+body.jack .jack-game-info{padding:12px 14px;margin:12px 0 9px;border:1px solid #c7b6db;border-radius:12px;background:#f5f0fa}
+body.jack .jack-game-info p{margin:6px 0}
+body.jack.jack-dark .jack-game-info{background:#30243d;border-color:#72548c;color:#f3eaf9}
+body.jack.jack-dark .jack-expansion-side .voice-toggle{color:#f0e9f8}
+@media(max-width:1150px){body.jack .jack-expansion-workspace{grid-template-columns:minmax(0,1fr)}body.jack .jack-expansion-side{position:static;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}}
+@media(max-width:650px){body.jack .jack-expansion-side{display:block}body.jack .jack-classic-seats{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto auto auto}body.jack .jack-classic-seats .expansion-seat[data-relative="2"]{grid-area:1/1}body.jack .jack-classic-seats .expansion-seat[data-relative="1"]{grid-area:1/2}body.jack .jack-classic-seats .jack-expansion-felt{grid-area:2/1/3/3}body.jack .jack-classic-seats .expansion-seat[data-relative="0"]{grid-area:3/1}body.jack .jack-classic-seats .expansion-seat[data-relative="3"]{grid-area:3/2}body.jack .jack-game-info{padding:9px}}

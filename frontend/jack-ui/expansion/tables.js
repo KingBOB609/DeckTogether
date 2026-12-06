@@ -130,14 +130,14 @@ function render(d,card,format,selected,choose,act){
  if(kind==='scopa'){
   const cs=g.table||[],c=selected?.type==='card'?selected.card:null;add(panel('Capture table',[cardRow(cs)]));if(c)for(const a of actions.filter(x=>x.type==='play'&&x.card===c))add(actionButton(a.label,[el('span',a.label)],a));return result('Select a card and choose one of its legal captures.',true);
  }
- if(['scat','gin-rummy','rummy','500','canasta','phase-10'].includes(kind)){
+ if(['gin-rummy','rummy','500','canasta','phase-10'].includes(kind)){
   add(box('div',[stock(),discard()],'jt-row'));
   for(const key of ['Melds','Team melds','Laid groups','Discard pile','Red threes'])if(key in e)add(panel(key,[format(get(key))]));
-  return result(kind==='scat'?'Draw a card and discard, or knock before drawing.':'Draw from the stock or discard, then select cards for a legal meld, layoff, or discard.');
+  return result('Draw from the stock or discard, then select cards for a legal meld, layoff, or discard.');
  }
  const tricks=['spades','hearts','euchre','hog-it-pig-it','rat','german-whist','pitch','whist','oh-hell','bridge','piquet','pinochle'];
  if(tricks.includes(kind)){
-  const b=window.JACK_BOARDS.felt(d,card,format);return {board:b,used:['Last trick','Trump','Hierarchy',...(kind==='german-whist'?['Visible stock']:[])],hint:'Play a highlighted card from your hand when it is your turn.'};
+  const b=window.JACK_BOARDS.felt(d,card,format);return {board:b,used:['Last trick','Trump','Hierarchy',...(kind==='german-whist'?['Visible stock']:[]),...(kind==='euchre'?['Upcard']:[])],hint:'Play a highlighted card from your hand when it is your turn.'};
  }
  add(box('div',[...(g.stock?[stock()]:[]),...(g.discard?[discard()]:[])],'jt-row'));
  if(g.table?.length)add(panel('Played cards',[g.table.every(isCard)?cardRow(g.table):format(g.table)]));
@@ -147,8 +147,11 @@ function render(d,card,format,selected,choose,act){
  if(!board.children.length)add(el('p','Choose a legal card or action.'));
  return result();
 }
+function teamCount(kind,n){if(n===4&&['spades','euchre','hog-it-pig-it','bridge','whist','canasta','tichu'].includes(kind))return 2;if(kind==='scopa'&&[4,6].includes(n))return n/2;return 0}
 function seated(d,players,board,card){
- const outer=el('div',undefined,'jt-seated');const g=d.game,n=d.players.length;
+ const g=d.game,n=d.players.length;
+ const ring=n===4&&['spades','hearts','euchre','hog-it-pig-it','bridge','whist','pitch','oh-hell'].includes(d.kind);
+ const outer=el('div',undefined,'jt-seated'+(ring?' jack-classic-seats':''));
  const opponents=el('div',undefined,'jt-opponents');const own=el('div',undefined,'jt-own');
  [...players.children].forEach((p,i)=>{
    if(i!==d.seat&&g.counts[i]>0){const backs=el('div',undefined,'jt-opponent-cards');for(let j=0;j<Math.min(5,g.counts[i]);j++)backs.append(card('?'));p.append(backs)}
@@ -157,5 +160,5 @@ function seated(d,players,board,card){
  const ordered=[...opponents.children].sort((a,b)=>Number(a.dataset.relative)-Number(b.dataset.relative));opponents.replaceChildren(...ordered);
  if(n>1)outer.append(opponents);outer.append(board,own);return outer;
 }
-window.JACK_TABLES={render,seated,find,same};
+window.JACK_TABLES={render,seated,find,same,teamCount};
 })();

@@ -5,9 +5,11 @@ import copy, json, secrets, threading, time
 from dataclasses import dataclass,field
 from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from . import REGISTRY, create
 from .. import accounts, coach_history, archive
+from ..robot_names import robot_name
 
 router=APIRouter(prefix='/api/expansion')
 LOCK=threading.RLock();ROOMS={};MAX_ROOMS=150
@@ -21,6 +23,7 @@ class Seat:
     name:str
     bot:bool=False
     seen:float=field(default_factory=time.monotonic)
+    avatar:str|None=None
 @dataclass
 class Room:
     code:str
@@ -38,6 +41,9 @@ class Room:
     chat:list=field(default_factory=list)
     challenge_since:float=0
     bot_cursor:int=0
+    voice_cache:dict=field(default_factory=dict)
+    voice_calls:dict=field(default_factory=dict)
+    voice_pending:set=field(default_factory=set)
 class New(BaseModel):
     game:str
     players:int=2
@@ -87,7 +93,7 @@ def cleanup():
 def start(r):
     if r.game:return
     for i,p in enumerate(r.players):
-        if p is None:r.players[i]=Seat(None,f'Bot {i+1}',True)
+        if p is None:r.players[i]=Seat(None,robot_name(r.players),True,avatar='🤖')
     r.game=create(r.kind,r.n,secrets.randbits(128));r.game.replay_frames=[];r.game.replay_kind=r.kind;archive.capture(r.game,r.kind);r.revision+=1;r.next_bot=time.monotonic()+.4
     if r.game.finished:record(r)
 def advance(r):
@@ -123,13 +129,13 @@ def advance(r):
     if g.finished:record(r)
 def view(r,i):
     r.touched=time.monotonic();r.players[i].seen=r.touched
-    return dict(code=r.code,kind=r.kind,host=r.players[i].account_id==r.host,seat=i,revision=r.revision,players=[None if p is None else dict(name=p.name,bot=p.bot,online=p.bot or time.monotonic()-p.seen<30) for p in r.players],game=copy.deepcopy(r.game.view(i)) if r.game else None,chat=copy.deepcopy(r.chat[-40:]))
+    return dict(code=r.code,kind=r.kind,host=r.players[i].account_id==r.host,seat=i,revision=r.revision,players=[None if p is None else dict(name=p.name,bot=p.bot,online=p.bot or time.monotonic()-p.seen<30,avatar=p.avatar) for p in r.players],game=copy.deepcopy(r.game.view(i)) if r.game else None,chat=copy.deepcopy(r.chat[-40:]))
 def add(r,a):
     for i,p in enumerate(r.players):
         if p and p.account_id==a['id']:return i
     if r.game or None not in r.players:raise HTTPException(409,'Table is full or already started.')
     if accounts.blocked(a,r):raise HTTPException(409,'Table unavailable.')
-    i=r.players.index(None);r.players[i]=Seat(a['id'],a['name']);r.revision+=1;return i
+    i=r.players.index(None);r.players[i]=Seat(a['id'],a['name'],avatar=a.get('avatar'));r.revision+=1;return i
 @router.get('/catalog')
 def catalog():return RULES
 @router.post('/create')
@@ -141,7 +147,7 @@ def new(data:New,req:Request):
         if len(ROOMS)>=MAX_ROOMS:raise HTTPException(503,'Table limit reached.')
         code=secrets.token_hex(3).upper()
         while code in ROOMS:code=secrets.token_hex(3).upper()
-        r=Room(code,data.game,data.players,a['id'],data.public,[Seat(a['id'],a['name'])]+[None]*(data.players-1));ROOMS[code]=r
+        r=Room(code,data.game,data.players,a['id'],data.public,[Seat(a['id'],a['name'],avatar=a.get('avatar'))]+[None]*(data.players-1));ROOMS[code]=r
         if data.bots or data.players==1:start(r)
         return view(r,0)
 @router.post('/match')
@@ -197,7 +203,7 @@ def leave(data:Code,req:Request):
         if r.game:
             if r.game.finished:record(r)
             else:record(r,i,'forfeit')
-            r.players[i]=Seat(None,f'Bot {i+1}',True)
+            r.players[i]=Seat(None,robot_name(r.players),True,avatar='🤖')
         else:r.players[i]=None
         if not occupied(r):ROOMS.pop(r.code,None)
         elif r.host==a['id']:r.host=next(p.account_id for p in r.players if p and not p.bot)
@@ -212,3 +218,45 @@ def history(req:Request):
 
 def spectate(code,a):
     with LOCK:return archive.spectator(lookup(code),a)
+
+
+class LogVoice(Code):
+    first:int=Field(ge=1)
+    last:int=Field(ge=1)
+    offset:int=Field(default=0,ge=0)
+
+def log_text(g,first,last):
+    if not g or not g.events:raise HTTPException(409,'No game log yet')
+    start=g.event_total-len(g.events)+1
+    if not start<=first<=last<=g.event_total:raise HTTPException(409,'Game log changed; press Listen again')
+    return '\n'.join(g.events[first-start:last-start+1])
+
+@router.post('/voice')
+async def log_voice(data:LogVoice,req:Request):
+    # Narrate only a seated player's existing log, never client-supplied prose.
+    import asyncio
+    from ..main import synthesize
+    a=await asyncio.to_thread(me,req,True)
+    cache_key=(data.first,data.last,data.offset)
+    with LOCK:
+        r=lookup(data.code);seat(r,a)
+        text=log_text(r.game,data.first,data.last)
+        if data.offset>=len(text):raise HTTPException(400,'Invalid reading position')
+        chunk=text[data.offset:data.offset+3200]
+        if data.offset+len(chunk)<len(text) and ' ' in chunk:chunk=chunk.rsplit(' ',1)[0]
+        end=data.offset+len(chunk)
+        headers={'X-Jack-Next-Offset':str(end if end<len(text) else -1),'Cache-Control':'no-store'}
+        if cache_key in r.voice_cache:return Response(r.voice_cache[cache_key],media_type='audio/mpeg',headers=headers)
+        if cache_key in r.voice_pending:raise HTTPException(429,'Narration is already loading; try again')
+        accounts.rate('expansion:voice:'+a['id'],25,600)
+        if r.voice_calls.get(a['id'],0)>=25 or sum(r.voice_calls.values())>=80:raise HTTPException(429,'Voice limit reached for this table')
+        r.voice_calls[a['id']]=r.voice_calls.get(a['id'],0)+1
+        r.voice_pending.add(cache_key)
+    try:
+        mp3=await synthesize(chunk)
+        with LOCK:
+            r.voice_cache[cache_key]=mp3
+            while len(r.voice_cache)>32:r.voice_cache.pop(next(iter(r.voice_cache)))
+        return Response(mp3,media_type='audio/mpeg',headers=headers)
+    finally:
+        with LOCK:r.voice_pending.discard(cache_key)

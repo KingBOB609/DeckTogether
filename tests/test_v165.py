@@ -3,7 +3,6 @@ from types import SimpleNamespace
 from backend.games import Game
 from backend.standard_scoring import spades_score
 from backend.expansion import create
-from backend.expansion.scat import scat_value
 from backend import archive,coach_history
 import pytest
 
@@ -50,15 +49,11 @@ def test_standard_bot_quick_matches(kind):
             g.act(g.turn,g.bot_action(g.turn,'medium'))
         assert g.finished
 
-def test_scat_draw_discard_and_complete():
-    assert scat_value(['AS','KS','QS'])==31
-    assert scat_value(['AC','6S','4S'])==11
-    for n in (2,9):
-        g=create('scat',n,31)
-        for _ in range(3000):
-            if g.finished:break
-            g.act(g.turn,g.bot(g.turn))
-        assert g.finished and len(g.winners)==1
+def test_scat_removed_keep_thirty_one():
+    from backend.expansion import REGISTRY
+    assert 'scat' not in REGISTRY
+    assert 'thirty-one' in REGISTRY
+    with pytest.raises(ValueError):create('scat',2,31)
 
 def test_public_frame_no_hidden_hand():
     g=Game('hearts',standard=True)

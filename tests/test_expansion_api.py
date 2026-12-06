@@ -37,3 +37,31 @@ def test_two_accounts_private_table_and_result(client):
     for headers in (a,b):assert len(c.get('/api/expansion/history',headers=headers).json()['matches'])==1
     assert c.get('/api/expansion/history',headers=outsider).json()['matches']==[]
     c.get('/api/expansion/state/'+code,headers=a);assert len(c.get('/api/expansion/history',headers=a).json()['matches'])==1
+
+
+def test_voice_requires_seat_and_uses_server_log(client,monkeypatch):
+    from backend import main
+    c=client;a,b=[register(c,x) for x in ['VoicePlayer','VoiceOutsider']]
+    d=c.post('/api/expansion/create',headers=a,json={'game':'german-whist','players':2,'bots':True}).json()
+    code=d['code'];r=api.ROOMS[code]
+    r.game.note('Seat 1 played a card.')
+    r.game.note('Seat 2 won the trick.')
+    last=r.game.event_total
+    calls=[]
+    async def fake_synthesize(text):
+        calls.append(text)
+        return b'mock mp3'
+    monkeypatch.setattr(main,'synthesize',fake_synthesize)
+    body={'code':code,'first':last-1,'last':last,'offset':0,'text':'Do not narrate arbitrary text.'}
+    assert c.post('/api/expansion/voice',json=body).status_code==401
+    assert c.post('/api/expansion/voice',json=body,headers=b).status_code==403
+    assert not calls
+    for _ in range(2):
+        res=c.post('/api/expansion/voice',json=body,headers=a)
+        assert res.status_code==200,res.text
+        assert res.content==b'mock mp3'
+        assert res.headers['X-Jack-Next-Offset']=='-1'
+    assert calls==['Seat 1 played a card.\nSeat 2 won the trick.']
+    assert c.post('/api/expansion/voice',json={**body,'last':last+1},headers=a).status_code==409
+    assert len(calls)==1
+    assert d['players'][1]['bot'] and d['players'][1]['avatar']=='🤖'

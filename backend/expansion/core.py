@@ -14,12 +14,12 @@ def action(kind,label,**data): return dict(type=kind,label=label,**data)
 class Game:
     def __init__(self,n,seed=None):
         self.n=n; self.rng=random.Random(seed); self.hands=[[] for _ in range(n)]; self.turn=0; self.round=0;self.dealer=n-1
-        self.points=[0]*n;self.finished=False;self.winners=[];self.events=[];self.phase='';self.stock=[];self.discard=[];self.table=[];self.start()
+        self.points=[0]*n;self.finished=False;self.winners=[];self.events=[];self.event_total=0;self.phase='';self.stock=[];self.discard=[];self.table=[];self.start()
     def shuffled(self,cards=None):
         d=list(deck() if cards is None else cards);self.rng.shuffle(d);return d
     def deal(self,k,cards=None):
         self.stock=self.shuffled(cards);self.hands=[[self.stock.pop() for _ in range(k)] for _ in range(self.n)]
-    def note(self,s):self.events.append(str(s));self.events=self.events[-120:]
+    def note(self,s):self.event_total+=1;self.events.append(str(s));self.events=self.events[-120:]
     def next(self,i=None):return ((self.turn if i is None else i)+1)%self.n
     def advance(self):self.turn=self.next()
     def end(self,winners):self.finished=True;self.winners=list(winners);self.phase='finished';self.note('Match complete.')
@@ -30,7 +30,11 @@ class Game:
     def act(self,i,a):
         # Clients submit exactly an advertised action; no client-supplied scores, cards or outcomes.
         if a not in self.legal(i):raise ValueError('That move is no longer legal.')
+        before=self.event_total
         self.apply(i,a)
+        if self.event_total==before:
+            # Generic public action only; never publish selected private cards or guesses.
+            self.note(f'Seat {i+1}: '+a['type'].replace('_',' ')+'.')
         if hasattr(self,'replay_frames'):
             from ..archive import capture
             capture(self,self.replay_kind,i,a['type'])
@@ -40,7 +44,7 @@ class Game:
         return self.rng.choice(moves)
     def public(self):return {}
     def view(self,i):
-        return dict(turn=self.turn,round=self.round,phase=self.phase,finished=self.finished,winners=self.winners,hand=list(self.hands[i]),counts=list(map(len,self.hands)),points=self.points[:],stock=len(self.stock),discard=self.discard[-1] if self.discard else None,table=self.table,events=self.events[:],actions=self.legal(i),extra=self.public())
+        return dict(turn=self.turn,round=self.round,phase=self.phase,finished=self.finished,winners=self.winners,hand=list(self.hands[i]),counts=list(map(len,self.hands)),points=self.points[:],stock=len(self.stock),discard=self.discard[-1] if self.discard else None,table=self.table,events=self.events[:],event_total=self.event_total,actions=self.legal(i),extra=self.public())
     def discard_card(self,i,c):self.hands[i].remove(c);self.discard.append(c)
     def replenish(self):
         if not self.stock and len(self.discard)>1:

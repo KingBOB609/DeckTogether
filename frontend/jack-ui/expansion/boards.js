@@ -36,6 +36,7 @@ function felt(data,card,format){
   for(const entry of visible){if(!Array.isArray(entry)||entry.length!==2||!isCard(entry[1]))continue;const [seat,c]=entry;const angle=2*Math.PI*((seat-data.seat+n)%n)/n;const played=box('div',[card(c),el('span',name(data,seat))],'jack-felt-played');played.style.setProperty('--x',(50-36*Math.sin(angle))+'%');played.style.setProperty('--y',(50+36*Math.cos(angle))+'%');ring.append(played)}
   if(!visible.length)ring.append(el('span','Waiting for the next trick','jack-felt-empty'));else if(!g.table?.length)info.append(el('small','Last completed trick'));
   felt.append(info,ring);
+  if(data.kind==='euchre'&&['order','call','discard'].includes(g.phase)&&isCard(e.Upcard))felt.append(box('div',[card(e.Upcard),el('small',g.phase==='call'?'Turned down · call another suit':g.phase==='discard'?'Dealer discards one card':'Order up or pass')],'jack-felt-pile'));
   if(data.kind==='german-whist'&&g.stock&&e['Visible stock']){
    const prize=box('div',[box('div',[card(e['Visible stock']),el('small','Winner draws this card')],'jack-felt-pile'),box('div',[card('?'),el('small','Loser draws unknown card')],'jack-felt-pile')],'jack-whist-prize');
    prize.setAttribute('aria-label','Visible prize card and unknown consolation card');felt.append(prize);
