@@ -13,7 +13,7 @@ from .games import Game, GAMES, LESSONS
 from .robot_names import robot_name
 from . import coach_history as _jack_history, match_records as _jack_matches
 from .game_rules import RULES, RULE_INSTRUCTION
-from . import ranked as _rank, archive as _archive
+from . import ranked as _rank, archive as _archive, event_ingestion as _events
 from . import learning as _jack_learning
 from . import accounts as _jack_accounts, tutorials as _jack_tutorials, coach_bridge as _jack_bridge
 
@@ -150,26 +150,33 @@ async def broadcast(r):
                 else:p.ws=None
 
 def save_events(r):
-    if r.tutorial or (r.ranked and (not r.ranked_result or getattr(r.game,'rank_void',False))):return
+    if r.tutorial or not r.game or not r.game.finished or (r.ranked and (not r.ranked_result or getattr(r.game,'rank_void',False))):return
+    # Independent sinks: a replay or coach failure must not prevent telemetry.
+    _events.original(r)
     _jack_history.save_round(r)
-    if r.saved or not r.game or not r.game.finished: return
-    try:_archive.save_original(r)
-    except Exception as exc:print('Replay persistence failed:',type(exc).__name__,flush=True);return
-    # One event row per timestamped sequence; optional Tiger Data/PostgreSQL.
-    url=os.getenv('DATABASE_URL','')
-    rows=[(r.code,e['seq'],e['timestamp'],r.kind,json.dumps(e)) for e in r.game.events]
-    try:
-        if url:
-            import psycopg
-            with psycopg.connect(url,connect_timeout=4) as db:
-                db.execute('CREATE TABLE IF NOT EXISTS game_events (room TEXT, seq INTEGER, recorded_at DOUBLE PRECISION, game TEXT, payload TEXT, PRIMARY KEY(room,seq))')
-                with db.cursor() as cur: cur.executemany('INSERT INTO game_events VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING',rows)
-        else:
-            with sqlite3.connect(ROOT/'games.sqlite3') as db:
-                db.execute('CREATE TABLE IF NOT EXISTS game_events (room TEXT, seq INTEGER, recorded_at REAL, game TEXT, payload TEXT, PRIMARY KEY(room,seq))')
-                db.executemany('INSERT OR IGNORE INTO game_events VALUES (?,?,?,?,?)',rows)
-        r.saved=True
-    except Exception as exc: print('Event persistence failed:',type(exc).__name__)
+    if not getattr(r,'_replay_saved',False):
+        try:_archive.save_original(r);r._replay_saved=True
+        except Exception as exc:print('Replay persistence failed:',type(exc).__name__,flush=True)
+    r.saved=bool(getattr(r,'_events_saved',False))
+
+async def event_worker():
+    while True:
+        await asyncio.to_thread(_events.drain)
+        await asyncio.sleep(10)
+
+@app.on_event('startup')
+async def start_event_worker():
+    if os.getenv('DATABASE_URL'):
+        print('TIGER_EVENTS worker started interval=10s',flush=True)
+        app.state.event_worker=asyncio.create_task(event_worker())
+
+@app.on_event('shutdown')
+async def stop_event_worker():
+    task=getattr(app.state,'event_worker',None)
+    if task:
+        task.cancel()
+        try:await task
+        except asyncio.CancelledError:pass
 
 def timeout_move(g):
     actions = g.legal_actions(g.turn)
@@ -277,7 +284,9 @@ async def leave_seat(r,i,reason='left_table'):
         if r.game and not r.game.finished:
             if not await rank_forfeit(r,i,reason):return False
         elif r.game and not await finalize_rank(r):return False
-        if r.game and not getattr(r.game,'rank_void',False):await asyncio.to_thread(save_events,r)
+        if r.game and not getattr(r.game,'rank_void',False):
+            await asyncio.to_thread(save_events,r)
+            if os.getenv('DATABASE_URL') and not getattr(r,'_events_saved',False):return False
         pending=r.disconnect_tasks.pop(i,None)
         if pending and pending is not asyncio.current_task():pending.cancel()
         r.players[i]=None
@@ -288,6 +297,7 @@ async def leave_seat(r,i,reason='left_table'):
         return True
     if r.game and r.game.finished:
         await asyncio.to_thread(save_events,r)
+        if not r.tutorial and os.getenv('DATABASE_URL') and not getattr(r,'_events_saved',False):return False
         if not r.tutorial and getattr(p,'coach_profile_hash',None) and not getattr(r,'_coach_saved',False):return False
     if r.game and not r.game.finished and not r.tutorial:
         if not await asyncio.to_thread(_jack_matches.checkpoint,r,i,'forfeit'):return False
@@ -319,7 +329,7 @@ async def disconnect_after(r,i,p):
         await asyncio.sleep(15)
 
 @app.get('/api/health')
-def health(): return {'ok':True,'version':'1.6.6','mastra':bool(_jack_bridge.agent_url()),'mastra_workflow':bool(_jack_bridge.workflow_url()),'gemini':bool(os.getenv('GEMINI_API_KEY') and os.getenv('GEMINI_MODEL')),'elevenlabs':bool(os.getenv('ELEVENLABS_API_KEY') and os.getenv('ELEVENLABS_VOICE_ID')),'tiger_data':bool(os.getenv('DATABASE_URL'))}
+def health(): return {'ok':True,'version':'1.6.7','mastra':bool(_jack_bridge.agent_url()),'mastra_workflow':bool(_jack_bridge.workflow_url()),'gemini':bool(os.getenv('GEMINI_API_KEY') and os.getenv('GEMINI_MODEL')),'elevenlabs':bool(os.getenv('ELEVENLABS_API_KEY') and os.getenv('ELEVENLABS_VOICE_ID')),'tiger_data':bool(os.getenv('DATABASE_URL'))}
 
 # Public aggregate analytics; keep SQL and cache logic in its own module.
 from .analytics import router as analytics_router

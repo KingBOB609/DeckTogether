@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from . import REGISTRY, create
-from .. import accounts, coach_history, archive
+from .. import accounts, coach_history, archive, event_ingestion
 from ..robot_names import robot_name
 
 router=APIRouter(prefix='/api/expansion')
@@ -44,6 +44,8 @@ class Room:
     voice_cache:dict=field(default_factory=dict)
     voice_calls:dict=field(default_factory=dict)
     voice_pending:set=field(default_factory=set)
+    telemetry:list=field(default_factory=list)
+    completed_at:float=0
 class New(BaseModel):
     game:str
     players:int=2
@@ -72,8 +74,9 @@ def db_schema(db):
       score DOUBLE PRECISION NOT NULL,finished_at DOUBLE PRECISION NOT NULL,details TEXT NOT NULL,
       PRIMARY KEY(account_id,match_id))''')
 def record(r,only=None,outcome=None):
-    if r.saved and only is None:return
     if not r.game:return
+    if r.game.finished:event_ingestion.expansion(r)
+    if r.saved and only is None:return
     g=r.game;players=[p.name if p else 'Empty seat' for p in r.players]
     with coach_history.database() as (db,ph):
         db_schema(db)
@@ -89,12 +92,17 @@ def record(r,only=None,outcome=None):
 def cleanup():
     now=time.monotonic()
     for k,r in list(ROOMS.items()):
-        if now-r.touched>7200 or not occupied(r):ROOMS.pop(k,None)
+        if now-r.touched>7200 or not occupied(r):
+            if r.game and r.game.finished and not getattr(r,'_events_saved',False):
+                event_ingestion.expansion(r)
+                if not getattr(r,'_events_saved',False):continue
+            ROOMS.pop(k,None)
 def start(r):
     if r.game:return
     for i,p in enumerate(r.players):
         if p is None:r.players[i]=Seat(None,robot_name(r.players),True,avatar='🤖')
     r.game=create(r.kind,r.n,secrets.randbits(128));r.game.replay_frames=[];r.game.replay_kind=r.kind;archive.capture(r.game,r.kind);r.revision+=1;r.next_bot=time.monotonic()+.4
+    r.telemetry.append(dict(seq=1,timestamp=time.time(),kind='deal',round=r.game.round))
     if r.game.finished:record(r)
 def advance(r):
     """Bot turns and reaction timeouts advance when a connected client polls.
@@ -103,7 +111,7 @@ def advance(r):
     g=r.game
     if not g:return
     if g.finished:
-        if not r.saved:record(r)
+        if not r.saved or not getattr(r,'_events_saved',False):record(r)
         return
     now=time.monotonic()
     if g.phase in ('reaction','grab') and r.kind in ('slap-jack','egyptian-rat-slap','spoons'):
@@ -115,7 +123,7 @@ def advance(r):
             for i in range(r.n):
                 opts=g.legal(i)
                 safe=next((a for a in opts if a['type'] in ('accept','pass_match')),None)
-                if safe:g.act(i,safe);r.revision+=1
+                if safe:g.act(i,safe);event_ingestion.action_event(r,i,safe);r.revision+=1
             r.challenge_since=0
     else:r.challenge_since=0
     if now<r.next_bot:return
@@ -124,7 +132,7 @@ def advance(r):
         if p and p.bot and g.legal(i):
             a=g.bot(i)
             if a is None:continue
-            g.act(i,a);r.revision+=1;r.bot_cursor=(i+1)%r.n
+            g.act(i,a);event_ingestion.action_event(r,i,a);r.revision+=1;r.bot_cursor=(i+1)%r.n
             r.next_bot=now+(.55 if r.kind=='speed' else .28);break
     if g.finished:record(r)
 def view(r,i):
@@ -187,6 +195,7 @@ def move(data:Move,req:Request):
         if data.revision!=r.revision and r.kind in ('cheat','copa'):raise HTTPException(409,'Reaction changed. Refresh and try again.')
         try:r.game.act(i,data.action)
         except (ValueError,KeyError,TypeError,IndexError):raise HTTPException(409,'That action is not legal in the current state.')
+        event_ingestion.action_event(r,i,data.action)
         r.revision+=1;r.next_bot=time.monotonic()+.28
         if r.game.finished:record(r)
         return view(r,i)
@@ -201,7 +210,9 @@ def leave(data:Code,req:Request):
     with LOCK:
         r=lookup(data.code);i=seat(r,a)
         if r.game:
-            if r.game.finished:record(r)
+            if r.game.finished:
+                record(r)
+                if not getattr(r,'_events_saved',False):raise HTTPException(503,'Match event storage unavailable; retry leaving the table.')
             else:record(r,i,'forfeit')
             r.players[i]=Seat(None,robot_name(r.players),True,avatar='🤖')
         else:r.players[i]=None

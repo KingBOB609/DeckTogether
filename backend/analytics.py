@@ -1,5 +1,8 @@
 """Public, aggregate-only Tiger Data analytics; no gameplay writes."""
+import csv
+import io
 import logging
+from datetime import datetime, timezone
 import os
 import time
 from threading import Lock
@@ -9,6 +12,8 @@ from fastapi import APIRouter, HTTPException, Response
 router = APIRouter()
 log = logging.getLogger(__name__)
 CACHE_SECONDS = 60
+LIMITS = {'win_rates': 100, 'daily_activity': 300, 'hourly_events': 500}
+CSV_FIELDS = {'daily_activity': ['play_date','game','rounds_played','wins'], 'hourly_events': ['hour_bucket','game','total_events']}
 _cache = {}
 _refresh = Lock()
 _retry_after = 0.0
@@ -32,7 +37,7 @@ def _query(url, days):
         conn.execute("SET LOCAL lock_timeout = '1000ms'")
         rows = conn.execute(
             'SELECT to_jsonb(v) AS aggregate FROM analytics_win_rates_by_game v '
-            'ORDER BY game LIMIT 50'
+            'ORDER BY game LIMIT 101'
         ).fetchall()
         win_rates = []
         seen = set()
@@ -51,17 +56,18 @@ def _query(url, days):
             FROM analytics_daily_activity
             WHERE play_date >= CURRENT_DATE - (%s * INTERVAL '1 day')
             ORDER BY play_date DESC, rounds_played DESC, game
-            LIMIT 300
+            LIMIT 301
         ''', (days,)).fetchall()
         hourly = conn.execute('''
             SELECT hour_bucket, game, total_events
             FROM analytics_hourly_events
             WHERE hour_bucket >= NOW() - (%s * INTERVAL '1 day')
             ORDER BY hour_bucket DESC, game
-            LIMIT 500
+            LIMIT 501
         ''', (days,)).fetchall()
-    return dict(window_days=days, win_rates=win_rates,
-                daily_activity=daily, hourly_events=hourly)
+    data=dict(win_rates=win_rates,daily_activity=daily,hourly_events=hourly)
+    return dict(window_days=days, **{k:v[:LIMITS[k]] for k,v in data.items()},
+                meta={'generated_at':datetime.now(timezone.utc).isoformat(),'limits':LIMITS,'truncated':{k:len(v)>LIMITS[k] for k,v in data.items()}})
 
 
 def _unavailable():
@@ -96,7 +102,7 @@ def get_analytics(response: Response, days: int = 30):
             result = _query(url, days)
         except Exception as exc:
             _retry_after = time.monotonic() + 5
-            log.warning('Tiger Data analytics query failed (%s)', type(exc).__name__)
+            log.warning('TIGER_ANALYTICS query failed error=%s sqlstate=%s table=%s column=%s',type(exc).__name__,getattr(exc,'sqlstate',None),getattr(getattr(exc,'diag',None),'table_name',None),getattr(getattr(exc,'diag',None),'column_name',None))
             raise _unavailable() from None
         _cache[days] = (time.monotonic() + CACHE_SECONDS, result)
         # At most 90 keys, one per allowed integer window.
@@ -104,3 +110,26 @@ def get_analytics(response: Response, days: int = 30):
         return result
     finally:
         _refresh.release()
+
+
+def csv_cell(value):
+    # Prevent spreadsheet formula injection, including malformed game labels.
+    if isinstance(value,str) and value.lstrip().startswith(('=','+','-','@','\t','\r','\n')):
+        return "'"+value
+    if isinstance(value,(datetime,)):return value.isoformat()
+    return value
+
+@router.get('/api/analytics/{dataset}.csv')
+def export_csv(dataset:str, days:int=30):
+    if dataset not in LIMITS:raise HTTPException(404,'Unknown analytics dataset')
+    response=Response()
+    data=get_analytics(response,days)
+    fields=CSV_FIELDS.get(dataset,['game']+sorted(WIN_FIELDS))
+    output=io.StringIO(newline='')
+    writer=csv.DictWriter(output,fieldnames=fields,extrasaction='ignore')
+    writer.writeheader()
+    for row in data[dataset]:
+        writer.writerow({k:csv_cell(v) for k,v in row.items()})
+    return Response(output.getvalue(),media_type='text/csv',
+                    headers={'Cache-Control':response.headers['Cache-Control'],
+                             'X-Jack-Truncated':str(data['meta']['truncated'][dataset]).lower()})

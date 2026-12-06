@@ -37,6 +37,9 @@ def test_two_accounts_private_table_and_result(client):
     for headers in (a,b):assert len(c.get('/api/expansion/history',headers=headers).json()['matches'])==1
     assert c.get('/api/expansion/history',headers=outsider).json()['matches']==[]
     c.get('/api/expansion/state/'+code,headers=a);assert len(c.get('/api/expansion/history',headers=a).json()['matches'])==1
+    # Deal, 52 accepted plays and finish; retries do not duplicate rows.
+    with coach_history.database() as (db,p):
+        assert db.execute('SELECT COUNT(*) FROM game_events WHERE room=? AND game=?',(code,'german-whist')).fetchone()[0]==54
 
 
 def test_voice_requires_seat_and_uses_server_log(client,monkeypatch):

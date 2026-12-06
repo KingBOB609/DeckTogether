@@ -49,7 +49,8 @@ def test_public_aggregates_and_cache(client, monkeypatch):
     calls = fake_db(monkeypatch)
     r = client.get('/api/analytics')
     assert r.status_code == 200
-    assert r.json() == {'window_days': 30,
+    body=r.json();meta=body.pop('meta');assert meta['truncated']=={'win_rates':False,'daily_activity':False,'hourly_events':False}
+    assert body == {'window_days': 30,
         'win_rates': [{'game': 'spades', 'wins': 5, 'win_rate': .5}],
         'daily_activity': [{'play_date': '2026-12-05', 'game': 'spades', 'rounds_played': 10, 'wins': 5}],
         'hourly_events': [{'hour_bucket': '2026-12-05T00:00:00+00:00', 'game': 'spades', 'total_events': 20}]}
@@ -90,3 +91,16 @@ def test_concurrent_cache_miss_is_bounded(client, monkeypatch):
     with a._refresh:
         assert client.get('/api/analytics').status_code == 503
     assert not calls
+
+
+def test_csv_uses_same_cache_and_fixed_columns(client,monkeypatch):
+    calls=fake_db(monkeypatch)
+    assert client.get('/api/analytics').status_code==200
+    n=len(calls)
+    r=client.get('/api/analytics/daily_activity.csv')
+    assert r.status_code==200
+    assert r.text.splitlines()==['play_date,game,rounds_played,wins','2026-12-05,spades,10,5']
+    assert r.headers['x-jack-truncated']=='false'
+    assert len(calls)==n
+    assert client.get('/api/analytics/private.csv').status_code==404
+    assert a.csv_cell('=IMPORTXML("url","x")').startswith("'=")
