@@ -12,6 +12,9 @@ from .. import accounts, coach_history
 router=APIRouter(prefix='/api/expansion')
 LOCK=threading.RLock();ROOMS={};MAX_ROOMS=150
 RULES=json.loads((Path(__file__).parent/'rules.json').read_text(encoding='utf-8'))
+SECOND_RULES=json.loads((Path(__file__).parent/'second_rules.json').read_text(encoding='utf-8'))
+SECOND_GAMES=set(SECOND_RULES)
+RULES.update(SECOND_RULES)
 @dataclass
 class Seat:
     account_id:str|None
@@ -34,6 +37,7 @@ class Room:
     match_id:str=field(default_factory=lambda:secrets.token_hex(16))
     chat:list=field(default_factory=list)
     challenge_since:float=0
+    bot_cursor:int=0
 class New(BaseModel):
     game:str
     players:int=2
@@ -69,9 +73,9 @@ def record(r,only=None,outcome=None):
         db_schema(db)
         for i,p in enumerate(r.players):
             if not p or p.bot or (only is not None and i!=only):continue
-            result=outcome or ('win' if i in g.winners else 'draw' if not g.winners and r.kind not in ('solitaire','blackjack') else 'loss')
+            result=outcome or ('win' if i in g.winners else 'draw' if not g.winners and r.kind not in ('solitaire','blackjack','aces-up') else 'loss')
             if r.kind=='blackjack' and outcome is None:result='win' if g.points[i]>0 else 'draw' if g.points[i]==0 else 'loss'
-            row=(p.account_id,r.match_id,r.kind,result,float(g.points[i]),time.time(),json.dumps(dict(players=players,rounds=g.round,seat=i,winners=g.winners,variant='document-v1.6.0')))
+            row=(p.account_id,r.match_id,r.kind,result,float(g.points[i]),time.time(),json.dumps(dict(players=players,rounds=g.round,seat=i,winners=g.winners,variant='document-v1.6.2' if r.kind in SECOND_GAMES else 'document-v1.6.0')))
             db.execute('INSERT INTO jack_expansion_history VALUES ('+','.join([ph]*7)+') ON CONFLICT DO NOTHING',row)
     if only is None:r.saved=True
 def cleanup():
@@ -94,7 +98,10 @@ def advance(r):
         if not r.saved:record(r)
         return
     now=time.monotonic()
-    if g.phase in ('challenge','match'):
+    if g.phase in ('reaction','grab') and r.kind in ('slap-jack','egyptian-rat-slap','spoons'):
+        if not r.challenge_since:r.challenge_since=now
+        if now-r.challenge_since<1.5:return
+    elif g.phase in ('challenge','match'):
         if not r.challenge_since:r.challenge_since=now
         if now-r.challenge_since>=15:
             for i in range(r.n):
@@ -104,10 +111,12 @@ def advance(r):
             r.challenge_since=0
     else:r.challenge_since=0
     if now<r.next_bot:return
-    for i,p in enumerate(r.players):
+    for offset in range(r.n):
+        i=(r.bot_cursor+offset)%r.n;p=r.players[i]
         if p and p.bot and g.legal(i):
             a=g.bot(i)
-            if a is not None:g.act(i,a);r.revision+=1
+            if a is None:continue
+            g.act(i,a);r.revision+=1;r.bot_cursor=(i+1)%r.n
             r.next_bot=now+(.55 if r.kind=='speed' else .28);break
     if g.finished:record(r)
 def view(r,i):
@@ -166,7 +175,7 @@ def move(data:Move,req:Request):
         if not r.game:raise HTTPException(409,'Start the game first.')
         # Revalidate action against the current authoritative state. Do not trust stale client options.
         # Speed and reaction-window games permit a different player's concurrent legal action.
-        if data.revision!=r.revision and r.kind not in ('speed','cheat','copa'):raise HTTPException(409,'Table changed. Refresh and try again.')
+        if data.revision!=r.revision and r.kind not in ('speed','cheat','copa','nertz','tichu'):raise HTTPException(409,'Table changed. Refresh and try again.')
         if data.revision!=r.revision and r.kind in ('cheat','copa'):raise HTTPException(409,'Reaction changed. Refresh and try again.')
         try:r.game.act(i,data.action)
         except (ValueError,KeyError,TypeError,IndexError):raise HTTPException(409,'That action is not legal in the current state.')

@@ -37,3 +37,5 @@ body.jack .jack-kings-stock{grid-area:2/2;background:transparent!important;borde
 body.jack .jack-kings-stock:disabled{opacity:.85!important;cursor:default}
 body.jack .jack-kings-stock>span:last-child{font-size:.75rem}
 @media(max-width:650px){body.jack .jack-compact-catalog{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}body.jack .jack-tile-wrap .jack-tile{min-height:176px;padding:28px 5px 8px!important}body.jack .jack-catalog-tools{position:static}body.jack .jack-kings-board{gap:4px;padding:6px;border-width:4px}.jack-trick-ring{min-height:240px}.jack-felt-played{max-width:75px}}
+
+.jack-whist-prize{display:flex;justify-content:center;gap:16px;padding:10px;border-top:1px solid #c3ddc780}.jack-whist-prize .jack-felt-pile{max-width:135px;text-align:center}.jack-whist-prize small{font-size:.75rem;color:#fff}

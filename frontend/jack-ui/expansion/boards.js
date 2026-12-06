@@ -1,10 +1,10 @@
 /* Visual board families. Every interaction uses the exact server-advertised action. */
 (()=>{'use strict';
-const trickGames=new Set(['spades','hearts','euchre','hog-it-pig-it','rat','german-whist']);
+const trickGames=new Set(['spades','hearts','euchre','hog-it-pig-it','rat','german-whist','pitch','whist','oh-hell','bridge','piquet','pinochle']);
 const suits={S:'♠',H:'♥',D:'♦',C:'♣'};
 const el=(t,s,c)=>{const x=document.createElement(t);if(s!==undefined)x.textContent=s;if(c)x.className=c;return x};
 const box=(t,items,c)=>{const x=el(t,undefined,c);x.append(...items);return x};
-const isCard=x=>typeof x==='string'&&/^[2-9TJQKA][SHDC]$/.test(x);
+const isCard=x=>typeof x==='string'&&/^[2-9TJQKA][SHDC]\d?$/.test(x);
 const name=(d,i)=>d.players[i]?.name||'Seat '+(i+1);
 const allowed=(actions,selected,pile)=>actions.find(a=>a.pile===pile&&(selected?.type==='card'&&a.type==='play'&&a.card===selected.card||selected?.type==='pile'&&a.type==='merge'&&a.source===selected.source));
 function kings(data,card,selection,choose,act){
@@ -35,7 +35,12 @@ function felt(data,card,format){
   const n=data.players.length;
   for(const entry of visible){if(!Array.isArray(entry)||entry.length!==2||!isCard(entry[1]))continue;const [seat,c]=entry;const angle=2*Math.PI*((seat-data.seat+n)%n)/n;const played=box('div',[card(c),el('span',name(data,seat))],'jack-felt-played');played.style.setProperty('--x',(50-36*Math.sin(angle))+'%');played.style.setProperty('--y',(50+36*Math.cos(angle))+'%');ring.append(played)}
   if(!visible.length)ring.append(el('span','Waiting for the next trick','jack-felt-empty'));else if(!g.table?.length)info.append(el('small','Last completed trick'));
-  felt.append(info,ring);return felt;
+  felt.append(info,ring);
+  if(data.kind==='german-whist'&&g.stock&&e['Visible stock']){
+   const prize=box('div',[box('div',[card(e['Visible stock']),el('small','Winner draws this card')],'jack-felt-pile'),box('div',[card('?'),el('small','Loser draws unknown card')],'jack-felt-pile')],'jack-whist-prize');
+   prize.setAttribute('aria-label','Visible prize card and unknown consolation card');felt.append(prize);
+  }
+  return felt;
  }
  const center=el('div',undefined,'jack-felt-center');
  if(g.stock>0)center.append(box('div',[card('?'),el('small','Stock · '+g.stock)],'jack-felt-pile'));
