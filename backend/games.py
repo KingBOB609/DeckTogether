@@ -4,7 +4,7 @@ from collections import Counter
 
 SUITS = 'SHDC'
 RANKS = '23456789TJQKA'
-GAMES = {'spades': 'Spades', 'hearts': 'Hearts', 'euchre': 'Euchre', 'cheat': 'BS (Cheat)'}
+GAMES = {'spades': 'Spades', 'hearts': 'Hearts', 'euchre': 'Euchre', 'cheat': 'Cheat'}
 TARGET = {'spades': 500, 'hearts': 100, 'euchre': 10}
 LESSONS = {'spades': 'Teamwork and planning', 'hearts': 'Risk awareness and adaptability',
            'euchre': 'Cooperation and calculated risk', 'cheat': 'Evaluating claims and communication'}

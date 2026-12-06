@@ -1,6 +1,6 @@
 /* Ranked UI: ratings and results are supplied only by the authenticated server. */
 (()=>{'use strict';
-const names={spades:'Spades',euchre:'Euchre',hearts:'Hearts',cheat:'BS / Cheat'};
+const names={spades:'Spades',euchre:'Euchre',hearts:'Hearts',cheat:'Cheat'};
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e};
 const box=(tag,children,cls)=>{const e=el(tag,undefined,cls);e.append(...children);return e};
 const button=(label,fn)=>{const b=el('button',label,'jack-secondary');b.type='button';b.onclick=fn;return b};

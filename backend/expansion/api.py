@@ -1,0 +1,199 @@
+"""Variable-seat casual tables. Authenticated, server-authoritative, single worker.
+Existing ranked and learning systems are intentionally not used for different rulesets.
+"""
+import copy, json, secrets, threading, time
+from dataclasses import dataclass,field
+from pathlib import Path
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+from . import REGISTRY, create
+from .. import accounts, coach_history
+
+router=APIRouter(prefix='/api/expansion')
+LOCK=threading.RLock();ROOMS={};MAX_ROOMS=150
+RULES=json.loads((Path(__file__).parent/'rules.json').read_text(encoding='utf-8'))
+@dataclass
+class Seat:
+    account_id:str|None
+    name:str
+    bot:bool=False
+    seen:float=field(default_factory=time.monotonic)
+@dataclass
+class Room:
+    code:str
+    kind:str
+    n:int
+    host:str
+    public:bool=False
+    players:list=field(default_factory=list)
+    game:object=None
+    revision:int=0
+    touched:float=field(default_factory=time.monotonic)
+    next_bot:float=0
+    saved:bool=False
+    match_id:str=field(default_factory=lambda:secrets.token_hex(16))
+    chat:list=field(default_factory=list)
+    challenge_since:float=0
+class New(BaseModel):
+    game:str
+    players:int=2
+    bots:bool=False
+    public:bool=False
+class Code(BaseModel):code:str=Field(max_length=12)
+class Move(Code):
+    action:dict
+    revision:int|None=None
+class Chat(Code):text:str=Field(min_length=1,max_length=240)
+def me(req,write=False):
+    if write:accounts.check_origin(req)
+    return accounts.current(req)
+def lookup(code):
+    r=ROOMS.get(code.upper());
+    if not r:raise HTTPException(404,'Table not found or expired.')
+    return r
+def seat(r,a):
+    for i,p in enumerate(r.players):
+        if p and not p.bot and p.account_id==a['id']:return i
+    raise HTTPException(403,'You do not have a seat at this table.')
+def occupied(r):return any(p and not p.bot for p in r.players)
+def db_schema(db):
+    db.execute('''CREATE TABLE IF NOT EXISTS jack_expansion_history (
+      account_id TEXT NOT NULL,match_id TEXT NOT NULL,game TEXT NOT NULL,outcome TEXT NOT NULL,
+      score DOUBLE PRECISION NOT NULL,finished_at DOUBLE PRECISION NOT NULL,details TEXT NOT NULL,
+      PRIMARY KEY(account_id,match_id))''')
+def record(r,only=None,outcome=None):
+    if r.saved and only is None:return
+    if not r.game:return
+    g=r.game;players=[p.name if p else 'Empty seat' for p in r.players]
+    with coach_history.database() as (db,ph):
+        db_schema(db)
+        for i,p in enumerate(r.players):
+            if not p or p.bot or (only is not None and i!=only):continue
+            result=outcome or ('win' if i in g.winners else 'draw' if not g.winners and r.kind not in ('solitaire','blackjack') else 'loss')
+            if r.kind=='blackjack' and outcome is None:result='win' if g.points[i]>0 else 'draw' if g.points[i]==0 else 'loss'
+            row=(p.account_id,r.match_id,r.kind,result,float(g.points[i]),time.time(),json.dumps(dict(players=players,rounds=g.round,seat=i,winners=g.winners,variant='document-v1.6.0')))
+            db.execute('INSERT INTO jack_expansion_history VALUES ('+','.join([ph]*7)+') ON CONFLICT DO NOTHING',row)
+    if only is None:r.saved=True
+def cleanup():
+    now=time.monotonic()
+    for k,r in list(ROOMS.items()):
+        if now-r.touched>7200 or not occupied(r):ROOMS.pop(k,None)
+def start(r):
+    if r.game:return
+    for i,p in enumerate(r.players):
+        if p is None:r.players[i]=Seat(None,f'Bot {i+1}',True)
+    r.game=create(r.kind,r.n,secrets.randbits(128));r.revision+=1;r.next_bot=time.monotonic()+.4
+    if r.game.finished:record(r)
+def advance(r):
+    """Bot turns and reaction timeouts advance when a connected client polls.
+    No external background tasks; all action transitions are serialized under LOCK.
+    """
+    g=r.game
+    if not g:return
+    if g.finished:
+        if not r.saved:record(r)
+        return
+    now=time.monotonic()
+    if g.phase in ('challenge','match'):
+        if not r.challenge_since:r.challenge_since=now
+        if now-r.challenge_since>=15:
+            for i in range(r.n):
+                opts=g.legal(i)
+                safe=next((a for a in opts if a['type'] in ('accept','pass_match')),None)
+                if safe:g.act(i,safe);r.revision+=1
+            r.challenge_since=0
+    else:r.challenge_since=0
+    if now<r.next_bot:return
+    for i,p in enumerate(r.players):
+        if p and p.bot and g.legal(i):
+            a=g.bot(i)
+            if a is not None:g.act(i,a);r.revision+=1
+            r.next_bot=now+(.55 if r.kind=='speed' else .28);break
+    if g.finished:record(r)
+def view(r,i):
+    r.touched=time.monotonic();r.players[i].seen=r.touched
+    return dict(code=r.code,kind=r.kind,host=r.players[i].account_id==r.host,seat=i,revision=r.revision,players=[None if p is None else dict(name=p.name,bot=p.bot,online=p.bot or time.monotonic()-p.seen<30) for p in r.players],game=copy.deepcopy(r.game.view(i)) if r.game else None,chat=copy.deepcopy(r.chat[-40:]))
+def add(r,a):
+    for i,p in enumerate(r.players):
+        if p and p.account_id==a['id']:return i
+    if r.game or None not in r.players:raise HTTPException(409,'Table is full or already started.')
+    if accounts.blocked(a,r):raise HTTPException(409,'Table unavailable.')
+    i=r.players.index(None);r.players[i]=Seat(a['id'],a['name']);r.revision+=1;return i
+@router.get('/catalog')
+def catalog():return RULES
+@router.post('/create')
+def new(data:New,req:Request):
+    a=me(req,True);accounts.rate('expansion:create:'+a['id'],15,60)
+    if data.game not in REGISTRY or data.players not in REGISTRY[data.game][1]:raise HTTPException(400,'Unsupported game or player count.')
+    with LOCK:
+        cleanup()
+        if len(ROOMS)>=MAX_ROOMS:raise HTTPException(503,'Table limit reached.')
+        code=secrets.token_hex(3).upper()
+        while code in ROOMS:code=secrets.token_hex(3).upper()
+        r=Room(code,data.game,data.players,a['id'],data.public,[Seat(a['id'],a['name'])]+[None]*(data.players-1));ROOMS[code]=r
+        if data.bots or data.players==1:start(r)
+        return view(r,0)
+@router.post('/match')
+def match(data:New,req:Request):
+    a=me(req,True);accounts.rate('expansion:match:'+a['id'],15,60)
+    if data.game not in REGISTRY or data.players not in REGISTRY[data.game][1]:raise HTTPException(400,'Unsupported game or player count.')
+    with LOCK:
+        cleanup()
+        for r in ROOMS.values():
+            if r.public and r.kind==data.game and r.n==data.players and not r.game and None in r.players and not accounts.blocked(a,r):return view(r,add(r,a))
+        data.public=True;data.bots=False;return new(data,req)
+@router.post('/join')
+def join(data:Code,req:Request):
+    a=me(req,True)
+    with LOCK:r=lookup(data.code);return view(r,add(r,a))
+@router.post('/start')
+def begin(data:Code,req:Request):
+    a=me(req,True)
+    with LOCK:
+        r=lookup(data.code);i=seat(r,a)
+        if r.host!=a['id']:raise HTTPException(403,'Only the host may start.')
+        start(r);return view(r,i)
+@router.get('/state/{code}')
+def state(code:str,req:Request):
+    a=me(req)
+    with LOCK:
+        r=lookup(code);i=seat(r,a);advance(r);return view(r,i)
+@router.post('/move')
+def move(data:Move,req:Request):
+    a=me(req,True)
+    with LOCK:
+        r=lookup(data.code);i=seat(r,a)
+        if not r.game:raise HTTPException(409,'Start the game first.')
+        # Revalidate action against the current authoritative state. Do not trust stale client options.
+        # Speed and reaction-window games permit a different player's concurrent legal action.
+        if data.revision!=r.revision and r.kind not in ('speed','cheat','copa'):raise HTTPException(409,'Table changed. Refresh and try again.')
+        if data.revision!=r.revision and r.kind in ('cheat','copa'):raise HTTPException(409,'Reaction changed. Refresh and try again.')
+        try:r.game.act(i,data.action)
+        except (ValueError,KeyError,TypeError,IndexError):raise HTTPException(409,'That action is not legal in the current state.')
+        r.revision+=1;r.next_bot=time.monotonic()+.28
+        if r.game.finished:record(r)
+        return view(r,i)
+@router.post('/chat')
+def chat(data:Chat,req:Request):
+    a=me(req,True);accounts.rate('expansion:chat:'+a['id'],20,60)
+    with LOCK:
+        r=lookup(data.code);i=seat(r,a);r.chat.append(dict(name=a['name'],text=data.text.strip()));r.chat=r.chat[-40:];return view(r,i)
+@router.post('/leave')
+def leave(data:Code,req:Request):
+    a=me(req,True)
+    with LOCK:
+        r=lookup(data.code);i=seat(r,a)
+        if r.game:
+            if r.game.finished:record(r)
+            else:record(r,i,'forfeit')
+            r.players[i]=Seat(None,f'Bot {i+1}',True)
+        else:r.players[i]=None
+        if not occupied(r):ROOMS.pop(r.code,None)
+        elif r.host==a['id']:r.host=next(p.account_id for p in r.players if p and not p.bot)
+        r.revision+=1;return {'ok':True}
+@router.get('/history')
+def history(req:Request):
+    a=me(req)
+    with coach_history.database() as (db,p):
+        db_schema(db);rows=db.execute(f'SELECT match_id,game,outcome,score,finished_at,details FROM jack_expansion_history WHERE account_id={p} ORDER BY finished_at DESC LIMIT 100',(a['id'],)).fetchall()
+        return {'matches':[dict(id=m,game=g,outcome=o,score=s,at=t,details=json.loads(d)) for m,g,o,s,t,d in rows]}
