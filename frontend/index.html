@@ -6,7 +6,7 @@
 <script src="jack-ui/expansion/second-rules.js?v=1.6.6" defer></script>
 <script src="jack-ui/expansion/boards.js?v=1.7.0" defer></script>
 <script src="jack-ui/expansion/tables.js?v=1.7.0" defer></script>
-<script src="jack-ui/expansion/ui.js?v=1.7.0" defer></script>
+<script src="jack-ui/expansion/ui.js?v=1.7.1" defer></script>
 <script src="jack-ui/catalog-browser.js?v=1.6.6" defer></script>
 <script src="jack-ui/games/local.js" defer></script>
 <script src="jack-ui/games/blackjack.js?v=1.6.6" defer></script>
@@ -15,9 +15,9 @@
 <script src="jack-ui/learning.js" defer></script>
 <script src="jack-ui/ranked.js" defer></script>
 <link rel="stylesheet" href="jack-ui/ranked.css">
-<script src="jack-ui/archive.js?v=1.6.6" defer></script>
+<script src="jack-ui/archive.js?v=1.7.1" defer></script>
 <script src="jack-ui/community.js?v=1.7.0" defer></script>
-<script src="jack-ui/shell.js?v=1.7.0" defer></script>
+<script src="jack-ui/shell.js?v=1.7.1" defer></script>
 <link rel="stylesheet" href="jack-ui/community.css?v=1.7.0">
 <link rel="stylesheet" href="jack-ui/v165.css?v=1.6.6">
 <link rel="stylesheet" href="jack-ui/v166.css?v=1.6.6">
@@ -29,7 +29,7 @@
 <link rel="stylesheet" href="jack-ui/expansion/tables.css?v=1.6.6">
 <!-- JACK UI END -->
 </head><body>
-<header><a class="brand" href="./"><span>♠</span> DeckTogether</a><div class="tag">PLAY BETTER TOGETHER</div><button id="dashboardBtn" class="secondary">My progress</button><link rel="stylesheet" href="achievements.css"><script src="achievements.js" defer></script></header>
+<header><a class="brand" href="./"><span>♠</span> DeckTogether</a><div class="tag">PLAY BETTER TOGETHER</div><button id="dashboardBtn" class="secondary">My progress</button><link rel="stylesheet" href="achievements.css?v=1.7.1"><script src="achievements.js?v=1.7.1" defer></script></header>
 <main><section id="home"><div class="hero"><p class="eyebrow">THE SOCIAL CARD CLUB</p><h1>Good games.<br><em>Better teammates.</em></h1><p>Play classic card games with friends or bots, then reflect on your decisions with a personalized coach.</p></div>
 <div id="games" class="game-grid"></div><div class="panel setup"><h2>Find your table</h2><label>Display name<input id="name" maxlength="25" placeholder="Player"></label><label>Bot difficulty<select id="difficulty"><option value="easy">Easy — random legal moves</option><option value="medium" selected>Medium — basic strategy</option><option value="hard">Hard — more selective strategy</option></select></label><div class="actions"><button id="create">Create private room</button><button id="solo" class="secondary">Play with bots</button><button id="match" class="secondary">Public matchmaking</button></div><div class="join"><input id="code" placeholder="6-character room code" maxlength="6" aria-label="Room code"><button id="join">Join room</button></div><p id="homeError" class="error" role="alert"></p></div></section>
 <section id="room" hidden><div class="roomtop"><div><p class="eyebrow" id="roomLabel"></p><h1 id="gameTitle"></h1></div><div class="actions"><button id="copy" class="secondary">Copy code</button><button id="leave" class="secondary">Leave table</button></div></div><p id="status" aria-live="polite"></p><details class="panel" open><summary>How to play this round</summary><p id="rules"></p></details><div id="players" class="players"></div><button id="start" hidden>Start / fill empty seats with AI</button><div class="game-layout"><div><div id="table" class="table"><p>Waiting for players…</p></div><div id="moveActions" class="actions"></div><div id="hand" class="hand"></div><div class="panel" id="reportPanel" hidden><h2>Round reflection</h2><p id="reportText" class="report"></p><p class="muted" id="reportSource"></p><button id="listenReport" class="secondary">Listen to feedback</button></div></div><aside><div class="panel"><div class="row"><h3>Game log</h3><button class="secondary small" id="listenEvent">▶ Listen</button></div><label class="voice-toggle"><input id="autoVoice" type="checkbox"> Narrate trick wins, challenges and game results</label><ol id="events" class="log"></ol></div><div class="panel"><h3>Table chat</h3><div id="chatLog" class="log"></div><form id="chatForm" class="join"><input id="chatInput" maxlength="240" placeholder="Message" aria-label="Chat message"><button>Send</button></form><p class="muted">Keep it friendly. No private hand information.</p></div></aside></div><p id="roomError" class="error" role="alert"></p></section>

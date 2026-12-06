@@ -63,7 +63,7 @@ function render(){if(data?.community_game)R[data.kind]=data.community_game;if(!p
   else{const select=el('select');select.id='expansion-action-select';select.setAttribute('aria-label','Choose legal action');for(const [i,a] of displayed.entries()){const o=el('option',a.label);o.value=i;select.append(o)}hand.append(box('div',[select,b('Play selected action',()=>act(displayed[Number(select.value)]),'')],'jack-tools'))}
   if(layout.handled){const fallback=el('details');fallback.append(el('summary','All legal moves (alternative controls)'));const list=el('select');actions.forEach((a,i)=>{const o=el('option',a.label);o.value=i;list.append(o)});if(actions.length)fallback.append(list,b('Play selected move',()=>act(actions[Number(list.value)])));hand.append(fallback)}
  }
- if(g.finished)hand.append(b('Return to game selection',leave,''));main.append(discard,hand);
+ if(g.finished){const award=el('div');hand.append(award);window.JACK_SOLANA?.mountExpansion(award,data.match_id);hand.append(b('Return to game selection',leave,''));}main.append(discard,hand);
  const listen=b('▶ Listen',()=>{});listen.disabled=!g.events.length;
  const auto=el('input');auto.type='checkbox';const audioPrefs=appearance?.preferences()||{};auto.checked=!!audioPrefs.autoVoice&&!audioPrefs.muteAll&&!audioPrefs.muteVoice;auto.onchange=()=>appearance?.setting('autoVoice',auto.checked);
  const toggle=box('label',[auto,document.createTextNode('Narrate trick wins, challenges and results')],'voice-toggle');

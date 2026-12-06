@@ -140,7 +140,7 @@ def advance(r):
     if g.finished:record(r)
 def view(r,i):
     r.touched=time.monotonic();r.players[i].seen=r.touched
-    return dict(code=r.code,kind=r.kind,community_game=r.community_game,host=r.players[i].account_id==r.host,seat=i,revision=r.revision,players=[None if p is None else dict(name=p.name,bot=p.bot,online=p.bot or time.monotonic()-p.seen<30,avatar=p.avatar) for p in r.players],game=copy.deepcopy(r.game.view(i)) if r.game else None,chat=copy.deepcopy(r.chat[-40:]))
+    return dict(code=r.code,match_id=r.match_id,kind=r.kind,community_game=r.community_game,host=r.players[i].account_id==r.host,seat=i,revision=r.revision,players=[None if p is None else dict(name=p.name,bot=p.bot,online=p.bot or time.monotonic()-p.seen<30,avatar=p.avatar) for p in r.players],game=copy.deepcopy(r.game.view(i)) if r.game else None,chat=copy.deepcopy(r.chat[-40:]))
 def add(r,a):
     for i,p in enumerate(r.players):
         if p and p.account_id==a['id']:return i
