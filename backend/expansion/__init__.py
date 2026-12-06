@@ -17,6 +17,7 @@ from .contract import Piquet, Bridge
 from .pinochle import Pinochle
 from .canasta import Canasta
 from .tichu import Tichu
+from .scat import Scat
 REGISTRY={
  'spades':(Spades,(2,3,4,5,6)), 'hearts':(Hearts,(3,4,5)), 'euchre':(Euchre,(2,4)),
  'hog-it-pig-it':(HogPig,(4,)), 'copa':(Copa,tuple(range(2,9))), 'rat':(Rat,tuple(range(2,8))),
@@ -34,7 +35,7 @@ REGISTRY={
  '500':(FiveHundred,tuple(range(2,7))), 'cribbage':(Cribbage,(2,)), 'oh-hell':(OhHell,tuple(range(3,8))),
  'piquet':(Piquet,(2,)), 'whist':(Whist,(4,)), 'tichu':(Tichu,(4,)), 'big-two':(BigTwo,(4,)),
  'ninety-nine':(NinetyNine,(3,4)), 'aces-up':(AcesUp,(1,)), 'scopa':(Scopa,(2,3,4,6)),
- 'palace':(Palace,(2,3,4,5)), 'trash':(Trash,tuple(range(2,7))),
+ 'palace':(Palace,(2,3,4,5)), 'trash':(Trash,tuple(range(2,7))), 'scat':(Scat,tuple(range(2,10))),
 }
 def create(kind,n,seed=None):
     if kind not in REGISTRY or n not in REGISTRY[kind][1]:raise ValueError('Unsupported game or player count')

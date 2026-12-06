@@ -48,7 +48,7 @@ def participants(room):
 def write(db, ph, room, seat, identity, status, payload=None):
     prepare(db)
     g=room.game; data=payload if payload is not None else summary(g,seat)
-    data=dict(data,outcome=status,won=status=='win')
+    data=dict(data,outcome=status,won=status=='win',ruleset='standard-v1.6.5' if getattr(g,'standard',False) else 'legacy')
     key=match_id(room)+f':{seat}'; now=time.time()
     db.execute('INSERT INTO jack_match_attempts VALUES ('+','.join([ph]*9)+') '
                'ON CONFLICT(profile_hash,round_id) DO UPDATE SET updated_at=excluded.updated_at, '

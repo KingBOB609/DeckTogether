@@ -31,6 +31,9 @@ class Game:
         # Clients submit exactly an advertised action; no client-supplied scores, cards or outcomes.
         if a not in self.legal(i):raise ValueError('That move is no longer legal.')
         self.apply(i,a)
+        if hasattr(self,'replay_frames'):
+            from ..archive import capture
+            capture(self,self.replay_kind,i,a['type'])
     def bot(self,i):
         moves=self.legal(i)
         if not moves:return None

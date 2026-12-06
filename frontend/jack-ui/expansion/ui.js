@@ -40,11 +40,11 @@ function render(){if(!page||!data||!R[data.kind])return;const g=data.game,r=R[da
  const discard=panel('Table · '+g.phase+' · Round '+g.round,el('p',result),window.JACK_TABLES.seated(data,players,layout.board,card),extra);
  if(layout.hint)discard.append(el('p',layout.hint,'expansion-note'));
  const hand=panel(['slap-jack','egyptian-rat-slap','beggar-my-neighbor'].includes(data.kind)?'Your face-down pile':'Your cards');
- const multi=data.kind==='cheat'&&g.phase==='play'&&actions.length;
+ const passing=g.phase==='pass'&&actions.some(a=>a.type==='pass_cards');const multi=passing||(data.kind==='cheat'&&g.phase==='play'&&actions.length);
  const selectedCard=boardSelection?.type==='card'?boardSelection.card:null;
  const cardMoves=c=>actions.filter(a=>a.card===c||a.cards?.includes(c)||a.rank===c?.[0]||a.groups?.some(group=>group.cards?.includes(c)));
- hand.append(box('div',g.hand.map(c=>{const matching=cardMoves(c);return card(c,()=>{if(multi){if(chosen.includes(c))chosen=chosen.filter(x=>x!==c);else if(chosen.length<4)chosen.push(c);render();return}if(matching.length===1&&!layout.chooseCard)act(matching[0]);else choose(selectedCard===c?null:{type:'card',card:c})},!multi&&!matching.length,multi?chosen.includes(c):selectedCard===c)}),'expansion-hand'));
- if(multi){const submit=b('Claim '+chosen.length+' selected card(s)',()=>send('/move',{action:{type:'claim',cards:chosen.slice()},revision:data.revision}),'');submit.disabled=!chosen.length;hand.append(submit)}
+ hand.append(box('div',g.hand.map(c=>{const matching=cardMoves(c);return card(c,()=>{if(multi){if(chosen.includes(c))chosen=chosen.filter(x=>x!==c);else if(chosen.length<(passing?3:4))chosen.push(c);render();return}if(matching.length===1&&!layout.chooseCard)act(matching[0]);else choose(selectedCard===c?null:{type:'card',card:c})},!multi&&!matching.length,multi?chosen.includes(c):selectedCard===c)}),'expansion-hand'));
+ if(multi){const submit=b(passing?'Pass selected cards ('+chosen.length+'/3)':'Claim '+chosen.length+' selected card(s)',()=>{const action=passing?actions.find(a=>a.type==='pass_cards'&&a.cards.every(c=>chosen.includes(c))):{type:'claim',cards:chosen.slice()};if(action)send('/move',{action,revision:data.revision})},'');submit.disabled=passing?chosen.length!==3:!chosen.length;hand.append(submit)}
  else{
   const visible=selectedCard?actions.filter(a=>cardMoves(selectedCard).includes(a)):actions;
   if(selectedCard)hand.append(b('Clear selection',()=>choose(null)));

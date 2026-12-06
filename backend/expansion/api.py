@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from . import REGISTRY, create
-from .. import accounts, coach_history
+from .. import accounts, coach_history, archive
 
 router=APIRouter(prefix='/api/expansion')
 LOCK=threading.RLock();ROOMS={};MAX_ROOMS=150
@@ -71,6 +71,8 @@ def record(r,only=None,outcome=None):
     g=r.game;players=[p.name if p else 'Empty seat' for p in r.players]
     with coach_history.database() as (db,ph):
         db_schema(db)
+        if only is None and g.finished:
+            archive.write(db,ph,r.match_id,r.kind,r.players,dict(frames=getattr(g,'replay_frames',[]),truncated=getattr(g,'replay_truncated',False),final=archive.frame(g,r.kind),players=players))
         for i,p in enumerate(r.players):
             if not p or p.bot or (only is not None and i!=only):continue
             result=outcome or ('win' if i in g.winners else 'draw' if not g.winners and r.kind not in ('solitaire','blackjack','aces-up') else 'loss')
@@ -86,7 +88,7 @@ def start(r):
     if r.game:return
     for i,p in enumerate(r.players):
         if p is None:r.players[i]=Seat(None,f'Bot {i+1}',True)
-    r.game=create(r.kind,r.n,secrets.randbits(128));r.revision+=1;r.next_bot=time.monotonic()+.4
+    r.game=create(r.kind,r.n,secrets.randbits(128));r.game.replay_frames=[];r.game.replay_kind=r.kind;archive.capture(r.game,r.kind);r.revision+=1;r.next_bot=time.monotonic()+.4
     if r.game.finished:record(r)
 def advance(r):
     """Bot turns and reaction timeouts advance when a connected client polls.
@@ -206,3 +208,7 @@ def history(req:Request):
     with coach_history.database() as (db,p):
         db_schema(db);rows=db.execute(f'SELECT match_id,game,outcome,score,finished_at,details FROM jack_expansion_history WHERE account_id={p} ORDER BY finished_at DESC LIMIT 100',(a['id'],)).fetchall()
         return {'matches':[dict(id=m,game=g,outcome=o,score=s,at=t,details=json.loads(d)) for m,g,o,s,t,d in rows]}
+
+
+def spectate(code,a):
+    with LOCK:return archive.spectator(lookup(code),a)

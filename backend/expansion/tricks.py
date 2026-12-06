@@ -1,4 +1,5 @@
 from .core import *
+from ..standard_scoring import spades_score
 class TrickGame(Game):
     def setup(self):self.table=[];self.last=[];self.tricks=[0]*self.n;self.trump=None;self.live=list(range(self.n));self.mode='high'
     def suit(self,c):
@@ -23,11 +24,12 @@ class TrickGame(Game):
     def public(self):return {'Trump':self.trump or 'None','Tricks':self.tricks,'Last trick':self.last,'Hierarchy':self.mode}
 class Spades(TrickGame):
     def start(self):
+        if not hasattr(self,'bags'):self.bags=[0]*self.n
         self.start_round();self.setup();d=deck();remainder=len(d)%self.n
         for c in ['2C','2D','2H','3C','3D','3H'][:remainder]:d.remove(c)
         self.deal(len(d)//self.n,d);self.trump='S';self.bids=[None]*self.n;self.broken=False;self.phase='bid'
     def actions(self,i):
-        if self.phase=='bid':return [action('bid',f'Bid {x}',value=x) for x in range(1,len(self.hands[i])+1)]
+        if self.phase=='bid':return [action('bid','Nil (0)' if x==0 else f'Bid {x}',value=x) for x in range(len(self.hands[i])+1)]
         return super().actions(i)
     def playable(self,i):
         h=super().playable(i)
@@ -40,14 +42,17 @@ class Spades(TrickGame):
             if a['card'][1]=='S':self.broken=True
             super().apply(i,a)
     def finish_round(self):
-        for i,b in enumerate(self.bids):self.points[i]+=10*b+self.tricks[i]-b if self.tricks[i]>=b else 0
-        if max(self.points)>=500 and len(self.best(self.points))==1:self.end(self.best(self.points))
+        teams=[(0,2),(1,3)] if self.n==4 else [(i,) for i in range(self.n)]
+        for team in teams:
+            score,bag=spades_score([self.bids[i] for i in team],[self.tricks[i] for i in team],self.bags[team[0]])
+            for i in team:self.points[i]+=score;self.bags[i]=bag
+        if max(self.points)>=500 and len(self.best(self.points))==len(teams[0]):self.end(self.best(self.points))
         else:self.start()
     def bot(self,i):
         if self.phase=='bid':
-            h=self.hands[i];v=max(1,sum(c[0] in 'AK' or (c[1]=='S' and c[0] in 'TJQ') for c in h));return self.legal(i)[min(v,len(h))-1]
+            h=self.hands[i];v=max(1,sum(c[0] in 'AK' or (c[1]=='S' and c[0] in 'TJQ') for c in h));return self.legal(i)[min(v,len(h))]
         return super().bot(i)
-    def public(self):return dict(super().public(),Bids=self.bids,Target=500)
+    def public(self):return dict(super().public(),Bids=self.bids,Bags=self.bags,Target=500)
 class Hearts(TrickGame):
     def start(self):
         self.start_round();self.setup();d=deck()
@@ -75,7 +80,7 @@ class Hearts(TrickGame):
                 for j,cs in enumerate(self.passes):self.hands[(j+self.offset)%self.n]+=cs
                 self.begin_play()
             return
-        if a['card'][1]=='H' or a['card']=='QS':self.broken=True
+        if a['card'][1]=='H':self.broken=True
         super().apply(i,a)
     def won_trick(self,w):
         self.penalty[w]+=sum(int(c[1]=='H')+13*int(c=='QS') for _,c in self.last);super().won_trick(w)

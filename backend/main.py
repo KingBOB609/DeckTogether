@@ -12,7 +12,7 @@ import httpx
 from .games import Game, GAMES, LESSONS
 from . import coach_history as _jack_history, match_records as _jack_matches
 from .game_rules import RULES, RULE_INSTRUCTION
-from . import ranked as _rank
+from . import ranked as _rank, archive as _archive
 from . import learning as _jack_learning
 from . import accounts as _jack_accounts, tutorials as _jack_tutorials, coach_bridge as _jack_bridge
 
@@ -150,6 +150,8 @@ def save_events(r):
     if r.tutorial or (r.ranked and (not r.ranked_result or getattr(r.game,'rank_void',False))):return
     _jack_history.save_round(r)
     if r.saved or not r.game or not r.game.finished: return
+    try:_archive.save_original(r)
+    except Exception as exc:print('Replay persistence failed:',type(exc).__name__,flush=True);return
     # One event row per timestamped sequence; optional Tiger Data/PostgreSQL.
     url=os.getenv('DATABASE_URL','')
     rows=[(r.code,e['seq'],e['timestamp'],r.kind,json.dumps(e)) for e in r.game.events]
@@ -232,7 +234,7 @@ async def retry_rank(r):
 
 async def start_rank(r):
     if r.game or not all(x and not x.bot and x.ws for x in r.players):return False
-    r.game=Game(r.kind,match_format='full')
+    r.game=Game(r.kind,match_format='full',standard=True)
     try:r.ranked_id=await asyncio.to_thread(_rank.start,r)
     except Exception as exc:
         r.game=None
@@ -314,11 +316,23 @@ async def disconnect_after(r,i,p):
         await asyncio.sleep(15)
 
 @app.get('/api/health')
-def health(): return {'ok':True,'version':'1.6.4','mastra':bool(_jack_bridge.agent_url()),'mastra_workflow':bool(_jack_bridge.workflow_url()),'gemini':bool(os.getenv('GEMINI_API_KEY') and os.getenv('GEMINI_MODEL')),'elevenlabs':bool(os.getenv('ELEVENLABS_API_KEY') and os.getenv('ELEVENLABS_VOICE_ID')),'tiger_data':bool(os.getenv('DATABASE_URL'))}
+def health(): return {'ok':True,'version':'1.6.5','mastra':bool(_jack_bridge.agent_url()),'mastra_workflow':bool(_jack_bridge.workflow_url()),'gemini':bool(os.getenv('GEMINI_API_KEY') and os.getenv('GEMINI_MODEL')),'elevenlabs':bool(os.getenv('ELEVENLABS_API_KEY') and os.getenv('ELEVENLABS_VOICE_ID')),'tiger_data':bool(os.getenv('DATABASE_URL'))}
 
 # Public aggregate analytics; keep SQL and cache logic in its own module.
 from .analytics import router as analytics_router
 app.include_router(analytics_router)
+app.include_router(_archive.router)
+
+@app.get('/api/jack/spectate/{code}')
+async def spectate(code:str,request:Request):
+    a=await asyncio.to_thread(_jack_accounts.current,request)
+    _jack_accounts.rate('spectate:'+a['id'],90,60)
+    r=ROOMS.get(code.upper())
+    if r is not None:
+        async with r.lock:return await asyncio.to_thread(_archive.spectator,r,a)
+    from .expansion import api as expansion
+    return await asyncio.to_thread(expansion.spectate,code,a)
+
 
 @app.post('/api/create')
 async def create(req:Join, request:Request):
@@ -432,7 +446,7 @@ async def socket(ws:WebSocket,code:str):
                         if i!=r.host or r.game: raise ValueError('Only the host can start a waiting room.')
                         for k,x in enumerate(r.players):
                             if x is None:r.players[k]=Player(f'Bot {k+1}',bot=True)
-                        r.game=_jack_tutorials.start(r.kind) if r.tutorial else Game(r.kind,match_format=r.match_format)
+                        r.game=_jack_tutorials.start(r.kind) if r.tutorial else Game(r.kind,match_format=r.match_format,standard=True)
                         if not r.tutorial and not await asyncio.to_thread(_jack_matches.checkpoint,r):
                             r.game=None
                             raise ValueError("Match storage unavailable; try starting again.")

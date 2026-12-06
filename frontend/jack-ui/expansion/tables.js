@@ -130,10 +130,10 @@ function render(d,card,format,selected,choose,act){
  if(kind==='scopa'){
   const cs=g.table||[],c=selected?.type==='card'?selected.card:null;add(panel('Capture table',[cardRow(cs)]));if(c)for(const a of actions.filter(x=>x.type==='play'&&x.card===c))add(actionButton(a.label,[el('span',a.label)],a));return result('Select a card and choose one of its legal captures.',true);
  }
- if(['gin-rummy','rummy','500','canasta','phase-10'].includes(kind)){
+ if(['scat','gin-rummy','rummy','500','canasta','phase-10'].includes(kind)){
   add(box('div',[stock(),discard()],'jt-row'));
   for(const key of ['Melds','Team melds','Laid groups','Discard pile','Red threes'])if(key in e)add(panel(key,[format(get(key))]));
-  return result('Draw from the stock or discard, then select cards for a legal meld, layoff, or discard.');
+  return result(kind==='scat'?'Draw a card and discard, or knock before drawing.':'Draw from the stock or discard, then select cards for a legal meld, layoff, or discard.');
  }
  const tricks=['spades','hearts','euchre','hog-it-pig-it','rat','german-whist','pitch','whist','oh-hell','bridge','piquet','pinochle'];
  if(tricks.includes(kind)){

@@ -38,7 +38,7 @@ const GAME_RULES: Record<string, { overview: string; coreRules: string[]; starte
       'Partners sit across from each other and bid how many tricks they expect to win.',
       'You must follow the led suit if able; otherwise you may play a Spade (trump) or discard.',
       'Spades cannot be led until broken (played off-suit) unless you only hold Spades.',
-      'Making your team bid scores 10 per bid trick plus 1 per overtrick; missing loses 10 per bid trick. No nil or bag penalties. Full match to 500, quick match one hand.',
+      'Making your team bid scores 10 per bid trick plus 1 per overtrick; missing loses 10 per bid trick. Nil scores +100/−100; ten bags cost 100 points; failed nil tricks count as bags only. Full match to 500, quick match one hand.',
     ],
     starterTips: [
       'Avoid overtaking your partner when they are already winning the trick—save high cards for later.',
@@ -49,7 +49,7 @@ const GAME_RULES: Record<string, { overview: string; coreRules: string[]; starte
     overview: 'A fast 5-trick partnership game played with a 24-card deck (9 through Ace).',
     coreRules: [
       'The Jack of the trump suit is the highest card (Right Bower); the Jack of the same-color suit is second highest (Left Bower).',
-      'The opening player chooses trump directly and leads. The seat rotates. No passing, upcard, ordering up, calling Next, or loners. The calling team needs 3 of 5 tricks.',
+      'Order up the exposed card or pass; dealer picks up and discards if ordered. Second round calls another suit or passes; all pass redeals. Caller may go alone; sweep alone scores four. The calling team needs 3 of 5 tricks.',
       'A full match is to 10 points; quick match is one hand.',
       'Follow suit when able; trump beats non-trump.',
     ],
@@ -62,7 +62,7 @@ const GAME_RULES: Record<string, { overview: string; coreRules: string[]; starte
     overview: 'A 4-player trick-avoidance game where the lowest score wins.',
     coreRules: [
       'Each Heart taken in a trick counts as 1 penalty point; the Queen of Spades counts as 13.',
-      'No passing cards. Two of clubs opens each hand. Follow suit; hearts cannot be led before broken unless only hearts remain. Full match to 100 penalty points, lowest total wins; quick match one hand.',
+      'Pass three cards left, right, across, then hold. Two of clubs opens each hand. Follow suit; hearts cannot be led before broken unless only hearts remain. Full match to 100 penalty points, lowest total wins; quick match one hand.',
       'Taking all 26 penalty points (Shooting the Moon) flips the penalty to opponents.',
     ],
     starterTips: [

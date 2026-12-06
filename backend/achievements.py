@@ -4,9 +4,11 @@ import base64
 import json
 import os
 import uuid
+import time
+from . import accounts, coach_history
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 RPC = 'https://api.devnet.solana.com'
@@ -74,6 +76,30 @@ async def check(client, receipt, last_valid_height):
     return receipt
 
 
+def receipt_schema(db):
+    db.execute('''CREATE TABLE IF NOT EXISTS jack_solana_receipts (
+        account_id TEXT NOT NULL, match_id TEXT NOT NULL, receipt TEXT NOT NULL,
+        last_valid_height BIGINT NOT NULL, created_at DOUBLE PRECISION NOT NULL,
+        PRIMARY KEY(account_id,match_id))''')
+def stored(owner,key):
+    with coach_history.database() as (db,p):
+        receipt_schema(db)
+        row=db.execute(f'SELECT receipt,last_valid_height FROM jack_solana_receipts WHERE account_id={p} AND match_id={p}',(owner,key)).fetchone()
+        return (json.loads(row[0]),row[1]) if row else None
+def reserve(owner,key,receipt,height):
+    with coach_history.database() as (db,p):
+        receipt_schema(db)
+        # Durable daily cap for the dedicated Devnet issuer; single game server worker.
+        n=db.execute(f'SELECT COUNT(*) FROM jack_solana_receipts WHERE created_at>={p}',(time.time()//86400*86400,)).fetchone()[0]
+        if n>=MAX_CLAIMS:raise HTTPException(429,'Devnet daily claim limit reached')
+        cur=db.execute('INSERT INTO jack_solana_receipts VALUES ('+','.join([p]*5)+') ON CONFLICT DO NOTHING',(owner,key,json.dumps(receipt),height,time.time()))
+        return cur.rowcount==1
+def update_receipt(owner,key,receipt):
+    if receipt.get('status')=='pending':return
+    with coach_history.database() as (db,p):
+        receipt_schema(db)
+        db.execute(f'UPDATE jack_solana_receipts SET receipt={p} WHERE account_id={p} AND match_id={p}',(json.dumps(receipt),owner,key))
+
 def build_achievement_router(get_room, seat_for):
     router = APIRouter(prefix='/api/achievements')
     # Demo: memory only, shared by a single Uvicorn process. Not a production ledger.
@@ -81,29 +107,61 @@ def build_achievement_router(get_room, seat_for):
     budget_lock = asyncio.Lock()
     issued = 0
 
-    def context(req):
+    def context(req,request):
         room = get_room(req.code)
         seat = seat_for(room, req.token)
         if getattr(room,'tutorial',False) or not room.game or not room.game.finished:
             raise HTTPException(409, 'Finish your round first')
         # The original app uses one game per room. Include start time to distinguish new games.
-        return room, seat, (room.code, room.game.events[0]['timestamp'], seat)
+        player=room.players[seat] if hasattr(room,'players') else None
+        owner=getattr(player,'account_id',None)
+        if owner:
+            a=accounts.current(request)
+            if a['id']!=owner:raise HTTPException(403,'Not your receipt')
+        elif accounts.require_account():raise HTTPException(401,'Sign in to claim')
+        if not eligible(room.game,seat):raise HTTPException(409,'No eligible achievement')
+        return room, seat, (room.code, room.game.events[0]['timestamp'], seat),owner
+
+    @router.get('/receipts')
+    def receipts(request:Request):
+        a=accounts.current(request)
+        with coach_history.database() as (db,p):
+            receipt_schema(db)
+            rows=db.execute(f'SELECT match_id,receipt FROM jack_solana_receipts WHERE account_id={p} ORDER BY created_at DESC LIMIT 100',(a['id'],)).fetchall()
+        return {'receipts':[dict(json.loads(r),match_id=k) for k,r in rows]}
+
+    @router.post('/receipts/status')
+    async def receipt_status(request:Request,match_id:str):
+        accounts.check_origin(request);a=await asyncio.to_thread(accounts.current,request)
+        accounts.rate('receipt:'+a['id'],15,60)
+        entry=await asyncio.to_thread(stored,a['id'],match_id)
+        if not entry:raise HTTPException(404,'Receipt unavailable')
+        receipt,height=entry
+        if receipt['status']=='pending':
+            async with httpx.AsyncClient(timeout=8) as client:
+                try:await check(client,receipt,height)
+                except Exception:pass
+            await asyncio.to_thread(update_receipt,a['id'],match_id,receipt)
+        return receipt
 
     @router.post('/preview')
-    async def preview(req: Claim):
-        room, seat, key = context(req)
+    async def preview(req: Claim, request:Request):
+        room, seat, key, owner = await asyncio.to_thread(context,req,request)
+        entry=await asyncio.to_thread(stored,owner,str(key)) if owner else claims.get(key)
         return {'badges':eligible(room.game, seat), 'enabled':bool(os.getenv('SOLANA_ISSUER_KEYPAIR')),
-                'receipt':claims[key][0] if key in claims else None}
+                'receipt':entry[0] if entry else None}
 
     @router.post('/claim')
-    async def claim(req: Claim):
+    async def claim(req: Claim, request:Request):
         nonlocal issued
-        room, seat, key = context(req)
+        accounts.check_origin(request)
+        room, seat, key, owner = await asyncio.to_thread(context,req,request)
         if not os.getenv('SOLANA_ISSUER_KEYPAIR'):
             raise HTTPException(503, 'Solana achievement issuer is not configured')
         async with room.lock:
             async with httpx.AsyncClient(timeout=8) as client:
-                if key not in claims:
+                entry=await asyncio.to_thread(stored,owner,str(key)) if owner else claims.get(key)
+                if entry is None:
                     async with budget_lock:
                         if issued >= MAX_CLAIMS:
                             raise HTTPException(429, 'Devnet demo claim limit reached')
@@ -115,7 +173,14 @@ def build_achievement_router(get_room, seat_for):
                         # No transaction has been broadcast; return safe generic error.
                         raise HTTPException(502, 'Could not prepare Devnet receipt; check issuer and RPC')
                     # Save signature before broadcast. Never blindly resubmit a new transaction.
-                    claims[key] = (receipt, height)
+                    if owner:
+                        async with budget_lock:
+                            reserved=await asyncio.to_thread(reserve,owner,str(key),receipt,height)
+                        if not reserved:
+                            entry=await asyncio.to_thread(stored,owner,str(key))
+                            return entry[0]
+                    else:claims[key]=(receipt,height)
+                    entry=(receipt,height)
                     try:
                         signature = await rpc(client, 'sendTransaction', [wire, {'encoding':'base64','preflightCommitment':'confirmed','maxRetries':2}])
                         if signature != receipt['signature']:
@@ -123,12 +188,13 @@ def build_achievement_router(get_room, seat_for):
                     except Exception:
                         # A timeout can mean the transaction did land. Check the known signature.
                         pass
-                receipt, height = claims[key]
+                receipt, height = entry
                 if receipt['status'] == 'pending':
                     try:
                         # Initial check only; browser may ask for status again.
                         await check(client, receipt, height)
                     except Exception:
                         pass
+                if owner:await asyncio.to_thread(update_receipt,owner,str(key),receipt)
                 return dict(receipt)
     return router

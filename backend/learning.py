@@ -46,7 +46,7 @@ def samples(g, seat):
             if k=='deal':table=[];trump=None;number=0
             elif k=='trump':trump=e.get('suit')
             elif k=='play':table.append((e['seat'],e['card']))
-            elif k=='trick' and len(table)==4:
+            elif k=='trick' and len(table) in (3,4):
                 number+=1; winner=e['seat']; own=next((c for i,c in table if i==seat),None)
                 if g.kind=='euchre' and trump and own:
                     effective=own[1]==trump or (own[0]=='J' and (own[1] in 'HD')==(trump in 'HD'))
