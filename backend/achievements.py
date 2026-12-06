@@ -19,7 +19,7 @@ class Claim(BaseModel):
 
 
 def eligible(g, seat):
-    if not g.finished:
+    if not g.finished or getattr(g,'rank_void',False):
         return []
     badges = ['Round Complete']
     if seat in g.winners and len(g.winners) < 4:

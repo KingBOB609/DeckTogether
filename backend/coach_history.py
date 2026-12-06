@@ -43,7 +43,7 @@ def round_id(room):
     return records.match_id(room)
 
 def save_round(room):
-    if getattr(room,'tutorial',False) or not room.game or not room.game.finished or getattr(room, '_coach_saved', False):
+    if getattr(room,'tutorial',False) or not room.game or not room.game.finished or getattr(room.game,'rank_void',False) or getattr(room, '_coach_saved', False):
         return
     g=room.game
     people=list(records.participants(room))

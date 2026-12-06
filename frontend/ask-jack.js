@@ -219,6 +219,7 @@
     const text = question.trim();
     if((sessionStorage.getItem('jackAccountId')||'')!==owner)window.jackResetAssistant();
     if (!text||pendingRequest||text.length>1000) return;
+    if(typeof state!=='undefined'&&state?.ranked&&state.game&&!state.game.finished){addMessage('Ask Jack is paused during ranked matches. Coaching returns after the match.','bot');return;}
     pendingRequest=true;send.disabled=true;const requestGeneration=generation;
     addMessage(text, 'user');
     const pending = addMessage('Jack is checking your stats and coaching tools...', 'bot');

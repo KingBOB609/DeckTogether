@@ -139,6 +139,8 @@ def stats(req:Request):return coach_bridge.profile_history(digest('account:'+cur
 async def ask(data:Question,req:Request):
     import asyncio
     check_origin(req);a=await asyncio.to_thread(current,req,require_account())
+    from . import ranked
+    if a and await asyncio.to_thread(ranked.active,a['id']):raise HTTPException(403,'Ask Jack is paused during ranked matches.')
     identity=digest('account:'+a['id']) if a else digest(data.coach_identity) if re.fullmatch(r'[0-9a-f]{64}',data.coach_identity) else None
     rate('ask:'+str(req.client.host),20,600)
     if not 1<=len(data.question.strip())<=1000:raise HTTPException(400,'Enter a question of at most 1000 characters')

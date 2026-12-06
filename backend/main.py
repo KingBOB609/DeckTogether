@@ -12,6 +12,7 @@ import httpx
 from .games import Game, GAMES, LESSONS
 from . import coach_history as _jack_history, match_records as _jack_matches
 from .game_rules import RULES, RULE_INSTRUCTION
+from . import ranked as _rank
 from . import learning as _jack_learning
 from . import accounts as _jack_accounts, tutorials as _jack_tutorials, coach_bridge as _jack_bridge
 
@@ -23,6 +24,7 @@ app.add_middleware(CORSMiddleware,allow_origins=origins,allow_methods=['GET','PO
 ROOMS={}
 TURN_SECONDS=60
 DISCONNECT_GRACE=120
+RANK_QUEUE_LOCK=asyncio.Lock()
 
 @dataclass
 class Player:
@@ -52,6 +54,12 @@ class Room:
     match_format:str="full"
     disconnect_tasks:dict=field(default_factory=dict)
     checkpoint_hands:int=-1
+    ranked:bool=False
+    ranked_id:str|None=None
+    ranked_result:list=field(default_factory=list)
+    rank_reason:str=''
+    rank_retry:object=None
+    queued_at:float=field(default_factory=time.monotonic)
 
 class Join(BaseModel):
     coach_identity: str = ""
@@ -130,14 +138,16 @@ async def broadcast(r):
     for i,p in enumerate(r.players):
         if p and p.ws:
             try:
-                await p.ws.send_json(dict(type='state',code=r.code,kind=r.kind,difficulty=r.difficulty,public=r.public,seat=i,host=r.host,match_format=r.match_format,
+                await p.ws.send_json(dict(type='state',code=r.code,kind=r.kind,difficulty=r.difficulty,public=r.public,seat=i,host=r.host,match_format=r.match_format,ranked=r.ranked,ranked_result=r.ranked_result,rank_reason=r.rank_reason,rank_paused=bool(r.ranked and r.game and not r.game.finished and any(not x or not x.ws for x in r.players)),
                     players=[dict(name=x.name,bot=x.bot,online=bool(x.ws) or x.bot,avatar=getattr(x,"avatar",None)) if x else None for x in r.players],
                     tutorial=_jack_tutorials.view(r.game) if r.tutorial and r.game else None,
                     game=r.game.view(i) if r.game else None,deadline=r.deadline,chat=r.chat[-40:]))
-            except Exception: p.ws=None
+            except Exception:
+                if r.ranked:await mark_disconnected(r,i,p)
+                else:p.ws=None
 
 def save_events(r):
-    if r.tutorial:return
+    if r.tutorial or (r.ranked and (not r.ranked_result or getattr(r.game,'rank_void',False))):return
     _jack_history.save_round(r)
     if r.saved or not r.game or not r.game.finished: return
     # One event row per timestamped sequence; optional Tiger Data/PostgreSQL.
@@ -167,6 +177,12 @@ async def scheduled_move(r, delay):
     async with r.lock:
         if r.bot_task is not asyncio.current_task(): return
         g=r.game
+        if r.ranked:
+            if any(not x or not x.ws for x in r.players):return
+            if not await rank_forfeit(r,g.turn,'turn_timeout'):
+                r.bot_task=asyncio.create_task(scheduled_move(r,5))
+            await broadcast(r)
+            return
         if r.players[g.turn].bot:
             g.act(g.turn,g.bot_action(g.turn,r.difficulty))
         else:
@@ -180,21 +196,91 @@ def schedule_turn(r):
     r.bot_task=None
     r.deadline=0
     if r.tutorial or not r.game or r.game.finished: return
+    if r.ranked and any(not x or not x.ws for x in r.players):return
     bot=r.players[r.game.turn].bot
     if not bot: r.deadline=time.time()+TURN_SECONDS
     r.bot_task=asyncio.create_task(scheduled_move(r, .55 if bot else TURN_SECONDS))
 
+async def rank_forfeit(r,seat,reason):
+    if not r.game or r.game.finished:return False
+    try:
+        result=await asyncio.to_thread(_rank.settle,r.ranked_id,r.kind,r.game.points,forfeiter=seat,reason=reason)
+    except Exception as exc:
+        print('Ranked forfeit persistence failed:',type(exc).__name__,flush=True);return False
+    r.ranked_result=result;r.rank_reason=reason
+    r.game.note(f'Seat {seat+1} forfeited. Other players receive no contest.', 'forfeit',seat=seat)
+    r.game.finished=True;r.game.phase='finished';r.game.rank_void=True;r.game.winners=[]
+    schedule_turn(r)
+    return True
+
+async def finalize_rank(r):
+    if r.ranked_result:return True
+    try:
+        r.ranked_result=await asyncio.to_thread(_rank.settle,r.ranked_id,r.kind,r.game.points,r.game.winners,r.game.draw)
+        return True
+    except Exception as exc:
+        print('Ranked settlement failed:',type(exc).__name__,flush=True);return False
+
+async def retry_rank(r):
+    while ROOMS.get(r.code) is r and not r.ranked_result:
+        await asyncio.sleep(5)
+        async with r.lock:
+            if await finalize_rank(r):
+                await asyncio.to_thread(save_events,r)
+                await broadcast(r)
+                return
+
+async def start_rank(r):
+    if r.game or not all(x and not x.bot and x.ws for x in r.players):return False
+    r.game=Game(r.kind,match_format='full')
+    try:r.ranked_id=await asyncio.to_thread(_rank.start,r)
+    except Exception as exc:
+        r.game=None
+        print('Ranked start failed:',type(exc).__name__,flush=True)
+        return False
+    schedule_turn(r)
+    return True
+
+async def mark_disconnected(r,i,p):
+    if r.players[i] is not p or not p.ws:return
+    p.ws=None
+    if r.ranked and r.game and not r.game.finished:
+        schedule_turn(r)
+        try:await asyncio.to_thread(_rank.disconnect,r.ranked_id,i)
+        except Exception as exc:print('Ranked disconnect record failed:',type(exc).__name__,flush=True)
+    pending=r.disconnect_tasks.get(i)
+    if pending:pending.cancel()
+    r.disconnect_tasks[i]=asyncio.create_task(disconnect_after(r,i,p))
+
 async def checkpoint_turn(r):
     if r.tutorial or not r.game: return
+    if r.ranked:
+        if r.game.finished:
+            if await finalize_rank(r):await asyncio.to_thread(save_events,r)
+            elif not r.rank_retry or r.rank_retry.done():r.rank_retry=asyncio.create_task(retry_rank(r))
+        return
     if r.game.finished:
         await asyncio.to_thread(save_events,r)
     elif r.checkpoint_hands!=len(r.game.hand_summaries):
         if await asyncio.to_thread(_jack_matches.checkpoint,r):r.checkpoint_hands=len(r.game.hand_summaries)
 
-async def leave_seat(r,i):
+async def leave_seat(r,i,reason='left_table'):
     # Persist forfeiture before dropping the player's identity. On DB failure, leave the seat intact.
     p=r.players[i]
     if not p or p.bot:return True
+    if r.ranked:
+        if r.game and not r.game.finished:
+            if not await rank_forfeit(r,i,reason):return False
+        elif r.game and not await finalize_rank(r):return False
+        if r.game and not getattr(r.game,'rank_void',False):await asyncio.to_thread(save_events,r)
+        pending=r.disconnect_tasks.pop(i,None)
+        if pending and pending is not asyncio.current_task():pending.cancel()
+        r.players[i]=None
+        if not any(r.players):
+            ROOMS.pop(r.code,None)
+            if r.bot_task and r.bot_task is not asyncio.current_task():r.bot_task.cancel()
+        elif r.host==i:r.host=next(k for k,x in enumerate(r.players) if x)
+        return True
     if r.game and r.game.finished:
         await asyncio.to_thread(save_events,r)
         if not r.tutorial and getattr(p,'coach_profile_hash',None) and not getattr(r,'_coach_saved',False):return False
@@ -222,13 +308,13 @@ async def disconnect_after(r,i,p):
     while True:
         async with r.lock:
             if ROOMS.get(r.code) is not r or r.players[i] is not p or p.ws:return
-            if await leave_seat(r,i):
+            if await leave_seat(r,i,'disconnect_timeout'):
                 await broadcast(r)
                 return
         await asyncio.sleep(15)
 
 @app.get('/api/health')
-def health(): return {'ok':True,'version':'1.4.0','mastra':bool(_jack_bridge.agent_url()),'mastra_workflow':bool(_jack_bridge.workflow_url()),'gemini':bool(os.getenv('GEMINI_API_KEY') and os.getenv('GEMINI_MODEL')),'elevenlabs':bool(os.getenv('ELEVENLABS_API_KEY') and os.getenv('ELEVENLABS_VOICE_ID')),'tiger_data':bool(os.getenv('DATABASE_URL'))}
+def health(): return {'ok':True,'version':'1.5.0','mastra':bool(_jack_bridge.agent_url()),'mastra_workflow':bool(_jack_bridge.workflow_url()),'gemini':bool(os.getenv('GEMINI_API_KEY') and os.getenv('GEMINI_MODEL')),'elevenlabs':bool(os.getenv('ELEVENLABS_API_KEY') and os.getenv('ELEVENLABS_VOICE_ID')),'tiger_data':bool(os.getenv('DATABASE_URL'))}
 
 @app.post('/api/create')
 async def create(req:Join, request:Request):
@@ -247,7 +333,7 @@ async def join(req:Join, request:Request):
     _jack_accounts.check_origin(request)
     account=await asyncio.to_thread(_jack_accounts.current,request,_jack_accounts.require_account())
     r=get_room(req.code)
-    if r.tutorial:raise HTTPException(409,"Tutorials are private")
+    if r.tutorial or r.ranked:raise HTTPException(409,"Use ranked matchmaking for ranked tables; tutorials are private")
     async with r.lock:
         if await asyncio.to_thread(_jack_accounts.blocked,account,r):raise HTTPException(409,"Table unavailable")
         result=join_account(r,req,account); await broadcast(r); return result
@@ -260,12 +346,52 @@ async def match(req:Join, request:Request):
     if req.match_format not in ("full","quick"):raise HTTPException(400,"Invalid match format")
     if req.game=="cheat":req.match_format="full"
     for r in list(ROOMS.values()):
-        if r.public and r.kind==req.game and r.difficulty==req.difficulty and r.match_format==req.match_format:
+        if not r.ranked and r.public and r.kind==req.game and r.difficulty==req.difficulty and r.match_format==req.match_format:
             async with r.lock:
                 if not r.game and None in r.players:
                     if await asyncio.to_thread(_jack_accounts.blocked,account,r):continue
                     result=join_account(r,req,account); await broadcast(r); return result
     req.public=True; return await create(req,request)
+
+@app.post('/api/ranked/match')
+async def ranked_match(req:Join,request:Request):
+    _jack_accounts.check_origin(request)
+    a=await asyncio.to_thread(_jack_accounts.current,request)
+    _jack_accounts.rate('ranked:'+a['id'],20,60)
+    if req.game not in GAMES:raise HTTPException(400,'Unknown ranked game')
+    async with RANK_QUEUE_LOCK:
+        for r in list(ROOMS.values()):
+            if not r.ranked or (r.game and r.game.finished):continue
+            for i,p in enumerate(r.players):
+                if p and getattr(p,'account_id',None)==a['id']:
+                    if r.kind!=req.game:raise HTTPException(409,'Leave your current ranked queue or match first.')
+                    return dict(code=r.code,token=p.token,seat=i,ranked=True)
+        if await asyncio.to_thread(_rank.active,a['id']):raise HTTPException(409,'A ranked match is still being settled.')
+        rating=await asyncio.to_thread(_rank.player_rating,a['id'],req.game)
+        candidates=[r for r in ROOMS.values() if r.ranked and r.kind==req.game and not r.game and None in r.players]
+        candidates.sort(key=lambda r:(abs(rating-sum(getattr(p,'queue_rating',1000) for p in r.players if p)/max(1,sum(p is not None for p in r.players))),r.queued_at))
+        for r in candidates:
+            async with r.lock:
+                if ROOMS.get(r.code) is not r or r.game or None not in r.players:continue
+                if await asyncio.to_thread(_jack_accounts.blocked,a,r):continue
+                result=join_account(r,req,a);r.players[result['seat']].queue_rating=rating
+                p=r.players[result['seat']];r.disconnect_tasks[result['seat']]=asyncio.create_task(disconnect_after(r,result['seat'],p))
+                await broadcast(r)
+                return dict(result,ranked=True)
+        if len(ROOMS)>=300:raise HTTPException(503,'Room limit reached')
+        code=secrets.token_hex(3).upper()
+        while code in ROOMS:code=secrets.token_hex(3).upper()
+        r=Room(code,req.game,'medium');r.ranked=True;ROOMS[code]=r
+        result=join_account(r,req,a);r.players[result['seat']].queue_rating=rating
+        # Expire a queue seat if its HTTP client never opens the WebSocket.
+        p=r.players[result['seat']];r.disconnect_tasks[result['seat']]=asyncio.create_task(disconnect_after(r,result['seat'],p))
+        return dict(result,ranked=True)
+
+@app.get('/api/jack/ranked')
+def ranked_profile(request:Request,game:str='spades'):
+    a=_jack_accounts.current(request)
+    if game not in GAMES:raise HTTPException(400,'Unknown ranked game')
+    return dict(ratings=_rank.profile(a['id']),leaderboard=_rank.leaderboard(game),history=_rank.recent(a['id'],game),game=game)
 
 @app.websocket('/ws/{code}')
 async def socket(ws:WebSocket,code:str):
@@ -275,11 +401,20 @@ async def socket(ws:WebSocket,code:str):
             await ws.close(code=1008); return
         auth=await asyncio.wait_for(ws.receive_json(),10)
         r=get_room(code); i=seat_for(r,str(auth.get('token',''))); p=r.players[i]
+        if r.ranked:
+            a=await asyncio.to_thread(_jack_accounts.current,ws)
+            if getattr(p,'account_id',None)!=a['id']:raise HTTPException(403,'Not your ranked seat')
         async with r.lock:
+            if r.players[i] is not p:raise HTTPException(403,'Seat expired')
+            was_missing=not p.ws
             if p.ws and p.ws is not ws: await p.ws.close(code=1000)
             pending=r.disconnect_tasks.pop(i,None)
             if pending:pending.cancel()
-            p.ws=ws; await broadcast(r)
+            p.ws=ws
+            if r.ranked:
+                if not r.game:await start_rank(r)
+                elif was_missing and not r.game.finished and all(x and x.ws for x in r.players):schedule_turn(r)
+            await broadcast(r)
         while True:
             msg=await ws.receive_json()
             if not isinstance(msg,dict): continue
@@ -287,7 +422,9 @@ async def socket(ws:WebSocket,code:str):
                 if r.players[i] is not p or p.ws is not ws:break
                 try:
                     typ=msg.get('type')
-                    if typ=='start':
+                    if typ=='start' and r.ranked:
+                        if not await start_rank(r):raise ValueError('Ranked needs four connected human players and available storage.')
+                    elif typ=='start':
                         if i!=r.host or r.game: raise ValueError('Only the host can start a waiting room.')
                         for k,x in enumerate(r.players):
                             if x is None:r.players[k]=Player(f'Bot {k+1}',bot=True)
@@ -298,7 +435,10 @@ async def socket(ws:WebSocket,code:str):
                         r.checkpoint_hands=0
                     elif typ=='move':
                         if not r.game: raise ValueError('Start the game first.')
-                        if r.tutorial:_jack_tutorials.advance(r.game,msg.get('action'))
+                        if r.ranked and (r.game.finished or any(not x or not x.ws for x in r.players)):raise ValueError('Ranked match is paused or finished.')
+                        if r.ranked and i==r.game.turn and r.deadline and time.time()>=r.deadline:
+                            if not await rank_forfeit(r,i,'turn_timeout'):raise ValueError('Could not save timeout; retry shortly.')
+                        elif r.tutorial:_jack_tutorials.advance(r.game,msg.get('action'))
                         elif i==r.game.turn and r.deadline and time.time()>=r.deadline:
                             timeout_move(r.game)
                         else:r.game.act(i,msg.get('action'))
@@ -323,10 +463,7 @@ async def socket(ws:WebSocket,code:str):
         if r and p and p.ws is ws:
             async with r.lock:
                 if r.players[i] is p and p.ws is ws:
-                    p.ws=None
-                    pending=r.disconnect_tasks.get(i)
-                    if pending:pending.cancel()
-                    r.disconnect_tasks[i]=asyncio.create_task(disconnect_after(r,i,p))
+                    await mark_disconnected(r,i,p)
                     await broadcast(r)
 
 
@@ -357,7 +494,8 @@ def match_evidence(g,i):
 @app.post('/api/report')
 async def report(req:Auth):
     r=get_room(req.code); i=seat_for(r,req.token)
-    if r.tutorial or not r.game or not r.game.finished: raise HTTPException(409,'Finish a regular game first')
+    if r.tutorial or not r.game or not r.game.finished or getattr(r.game,'rank_void',False): raise HTTPException(409,'Finish a regular game first')
+    if r.ranked and not r.ranked_result:raise HTTPException(503,'Ranked result is being saved')
     async with r.lock:
         if i in r.reports:return r.reports[i]
         await asyncio.to_thread(save_events,r)
@@ -419,6 +557,7 @@ async def report(req:Auth):
 async def ask_jack(req:AskJack, request:Request):
     _jack_accounts.check_origin(request)
     account=await asyncio.to_thread(_jack_accounts.current,request,_jack_accounts.require_account())
+    if account and await asyncio.to_thread(_rank.active,account['id']):raise HTTPException(403,'Ask Jack is paused during ranked matches. Coaching returns after the match.')
     _jack_accounts.rate('ask:'+str(request.client.host),20,600)
     msg=req.message.strip()
     if not 1<=len(msg)<=1000:raise HTTPException(400,'Enter a question of at most 1000 characters')
@@ -427,6 +566,7 @@ async def ask_jack(req:AskJack, request:Request):
     r=ROOMS.get(req.code.strip().upper()) if req.code and req.token else None
     if r is not None:
         i=seat_for(r,req.token);p=r.players[i]
+        if r.ranked and r.game and not r.game.finished:raise HTTPException(403,'Ask Jack is paused during ranked matches.')
         if account and getattr(p,'account_id',None)!=account['id']:raise HTTPException(403,'Not your room session')
         if not account:identity=getattr(p,'coach_profile_hash',None)
         game=r.kind
@@ -502,6 +642,7 @@ app.include_router(build_achievement_router(get_room, seat_for))
 async def jack_invite(data:_jack_accounts.InviteRequest, request:Request):
     _jack_accounts.check_origin(request);a=await asyncio.to_thread(_jack_accounts.current,request)
     r=get_room(data.code);i=seat_for(r,data.token)
+    if r.ranked:raise HTTPException(409,'Ranked seats are assigned by matchmaking')
     async with r.lock:
         if getattr(r.players[i],'account_id',None)!=a['id']:raise HTTPException(403,'Not your room session')
         return await asyncio.to_thread(_jack_accounts.send_invite,a,data,r)
