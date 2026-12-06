@@ -8,7 +8,7 @@ TRICK_TABLES={'spades','hearts','euchre','hog-it-pig-it','rat','german-whist','p
 # Deliberately omit arbitrary engine extras, private actions, chat, tokens, and hands.
 def frame(g,kind):
     result=dict(phase=g.phase,turn=g.turn,points=list(g.points),counts=[len(h) for h in g.hands],round=getattr(g,'round',getattr(g,'hand_number',1)),finished=g.finished,winners=list(g.winners))
-    if kind in TRICK_TABLES:
+    if kind in TRICK_TABLES or (kind.startswith('community-') and g.spec.archetype=='trick_taking'):
         result['table']=copy.deepcopy(g.table or getattr(g,'last_trick',getattr(g,'last',[])))
         result['trump']=g.trump
     if kind in ('texas-holdem','omaha'):result['community']=list(g.board)
@@ -17,6 +17,7 @@ def frame(g,kind):
     if kind in ('scat','gin-rummy','rummy','500','crazy-eights','palace','canasta','phase-10','trash','golf'):
         result['discard']=g.discard[-1] if g.discard else None
         result['stock']=len(g.stock)
+    if kind.startswith('community-') and g.spec.archetype=='shedding':result['discard']=g.discard[-1] if g.discard else None;result['stock']=len(g.stock)
     if kind=='german-whist':result['prize']=g.stock[-1] if g.stock else None
     return result
 

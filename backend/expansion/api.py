@@ -10,6 +10,8 @@ from pydantic import BaseModel, Field
 from . import REGISTRY, create
 from .. import accounts, coach_history, archive, event_ingestion
 from ..robot_names import robot_name
+from .. import community
+from ..community_engine import CommunityGame
 
 router=APIRouter(prefix='/api/expansion')
 LOCK=threading.RLock();ROOMS={};MAX_ROOMS=150
@@ -46,6 +48,7 @@ class Room:
     voice_pending:set=field(default_factory=set)
     telemetry:list=field(default_factory=list)
     completed_at:float=0
+    community_game:dict|None=None
 class New(BaseModel):
     game:str
     players:int=2
@@ -86,7 +89,7 @@ def record(r,only=None,outcome=None):
             if not p or p.bot or (only is not None and i!=only):continue
             result=outcome or ('win' if i in g.winners else 'draw' if not g.winners and r.kind not in ('solitaire','blackjack','aces-up') else 'loss')
             if r.kind=='blackjack' and outcome is None:result='win' if g.points[i]>0 else 'draw' if g.points[i]==0 else 'loss'
-            row=(p.account_id,r.match_id,r.kind,result,float(g.points[i]),time.time(),json.dumps(dict(players=players,rounds=g.round,seat=i,winners=g.winners,variant='document-v1.6.2' if r.kind in SECOND_GAMES else 'document-v1.6.0')))
+            row=(p.account_id,r.match_id,r.kind,result,float(g.points[i]),time.time(),json.dumps(dict(players=players,rounds=g.round,seat=i,winners=g.winners,variant='community-v1.7.0' if r.community_game else 'document-v1.6.2' if r.kind in SECOND_GAMES else 'document-v1.6.0',title=r.community_game['name'] if r.community_game else None,creator=r.community_game['creator'] if r.community_game else None)))
             db.execute('INSERT INTO jack_expansion_history VALUES ('+','.join([ph]*7)+') ON CONFLICT DO NOTHING',row)
     if only is None:r.saved=True
 def cleanup():
@@ -101,7 +104,7 @@ def start(r):
     if r.game:return
     for i,p in enumerate(r.players):
         if p is None:r.players[i]=Seat(None,robot_name(r.players),True,avatar='🤖')
-    r.game=create(r.kind,r.n,secrets.randbits(128));r.game.replay_frames=[];r.game.replay_kind=r.kind;archive.capture(r.game,r.kind);r.revision+=1;r.next_bot=time.monotonic()+.4
+    r.game=CommunityGame(r.community_game['spec'],secrets.randbits(128)) if r.community_game else create(r.kind,r.n,secrets.randbits(128));r.game.replay_frames=[];r.game.replay_kind=r.kind;archive.capture(r.game,r.kind);r.revision+=1;r.next_bot=time.monotonic()+.4
     r.telemetry.append(dict(seq=1,timestamp=time.time(),kind='deal',round=r.game.round))
     if r.game.finished:record(r)
 def advance(r):
@@ -137,7 +140,7 @@ def advance(r):
     if g.finished:record(r)
 def view(r,i):
     r.touched=time.monotonic();r.players[i].seen=r.touched
-    return dict(code=r.code,kind=r.kind,host=r.players[i].account_id==r.host,seat=i,revision=r.revision,players=[None if p is None else dict(name=p.name,bot=p.bot,online=p.bot or time.monotonic()-p.seen<30,avatar=p.avatar) for p in r.players],game=copy.deepcopy(r.game.view(i)) if r.game else None,chat=copy.deepcopy(r.chat[-40:]))
+    return dict(code=r.code,kind=r.kind,community_game=r.community_game,host=r.players[i].account_id==r.host,seat=i,revision=r.revision,players=[None if p is None else dict(name=p.name,bot=p.bot,online=p.bot or time.monotonic()-p.seen<30,avatar=p.avatar) for p in r.players],game=copy.deepcopy(r.game.view(i)) if r.game else None,chat=copy.deepcopy(r.chat[-40:]))
 def add(r,a):
     for i,p in enumerate(r.players):
         if p and p.account_id==a['id']:return i
@@ -149,19 +152,21 @@ def catalog():return RULES
 @router.post('/create')
 def new(data:New,req:Request):
     a=me(req,True);accounts.rate('expansion:create:'+a['id'],15,60)
-    if data.game not in REGISTRY or data.players not in REGISTRY[data.game][1]:raise HTTPException(400,'Unsupported game or player count.')
+    custom=community.resolve(data.game) if data.game.startswith('community-') else None
+    if not (custom and data.players in custom['counts']) and (data.game not in REGISTRY or data.players not in REGISTRY[data.game][1]):raise HTTPException(400,'Unsupported game or player count.')
     with LOCK:
         cleanup()
         if len(ROOMS)>=MAX_ROOMS:raise HTTPException(503,'Table limit reached.')
         code=secrets.token_hex(3).upper()
         while code in ROOMS:code=secrets.token_hex(3).upper()
-        r=Room(code,data.game,data.players,a['id'],data.public,[Seat(a['id'],a['name'],avatar=a.get('avatar'))]+[None]*(data.players-1));ROOMS[code]=r
+        r=Room(code,data.game,data.players,a['id'],data.public,[Seat(a['id'],a['name'],avatar=a.get('avatar'))]+[None]*(data.players-1),community_game=custom);ROOMS[code]=r
         if data.bots or data.players==1:start(r)
         return view(r,0)
 @router.post('/match')
 def match(data:New,req:Request):
     a=me(req,True);accounts.rate('expansion:match:'+a['id'],15,60)
-    if data.game not in REGISTRY or data.players not in REGISTRY[data.game][1]:raise HTTPException(400,'Unsupported game or player count.')
+    custom=community.resolve(data.game) if data.game.startswith('community-') else None
+    if not (custom and data.players in custom['counts']) and (data.game not in REGISTRY or data.players not in REGISTRY[data.game][1]):raise HTTPException(400,'Unsupported game or player count.')
     with LOCK:
         cleanup()
         for r in ROOMS.values():

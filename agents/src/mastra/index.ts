@@ -1,4 +1,5 @@
 import './environment.js';
+import { gameBuilderAgent } from './agents/game-builder-agent.js';
 
 import { Mastra } from '@mastra/core/mastra';
 import {
@@ -18,6 +19,7 @@ export const mastra = new Mastra({
     learningCoachAgent,
     feedbackReviewerAgent,
     jackAssistantAgent,
+    gameBuilderAgent,
   },
   workflows: { postGameWorkflow },
 });

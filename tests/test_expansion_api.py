@@ -10,7 +10,7 @@ def client(tmp_path,monkeypatch):
     monkeypatch.setattr(coach_history,'ROOT',tmp_path)
     monkeypatch.delenv('DATABASE_URL',raising=False)
     monkeypatch.setenv('JACK_SECURE_COOKIE','0')
-    accounts.limits.clear();api.ROOMS.clear();app=FastAPI();app.include_router(accounts.router);app.include_router(api.router)
+    accounts.limits.clear();api.ROOMS.clear();app=FastAPI();app.include_router(accounts.router);app.include_router(api.router);from backend import community;app.include_router(community.router)
     with TestClient(app) as c:yield c
     accounts.limits.clear();api.ROOMS.clear()
 
@@ -68,3 +68,30 @@ def test_voice_requires_seat_and_uses_server_log(client,monkeypatch):
     assert c.post('/api/expansion/voice',json={**body,'last':last+1},headers=a).status_code==409
     assert len(calls)==1
     assert d['players'][1]['bot'] and d['players'][1]['avatar']=='🤖'
+
+
+def test_published_community_game_two_players(client):
+    from backend import community
+    from backend.community_engine import Spec
+    c=client
+    a,b=[register(c,n) for n in ('Creator','GuestPlayer')]
+    owner_id=c.get('/api/jack/session',headers=a).json()['account']
+    spec=Spec(name='Community Tricks',description='Take the most tricks',players=2,archetype='trick_taking',hand_size=3)
+    draft=community.save(owner_id,community.Design(title=spec.name,players=2,description=spec.description),spec)
+    code=draft['id']
+    assert c.post('/api/expansion/create',json={'game':code,'players':2},headers=b).status_code==400
+    assert c.post('/api/community/publish',json={'id':code,'revision':1},headers=b).status_code==404
+    assert c.post('/api/community/publish',json={'id':code,'revision':1},headers=a).status_code==200
+    d=c.post('/api/expansion/create',json={'game':code,'players':2},headers=b).json()
+    assert d['community_game']['creator']=='Creator'
+    room=d['code'];assert c.post('/api/expansion/join',json={'code':room},headers=a).status_code==200
+    assert c.post('/api/expansion/start',json={'code':room},headers=b).status_code==200
+    for _ in range(6):
+        view=c.get('/api/expansion/state/'+room,headers=b).json()
+        headers=[b,a][view['game']['turn']]
+        view=c.get('/api/expansion/state/'+room,headers=headers).json()
+        r=c.post('/api/expansion/move',json={'code':room,'revision':view['revision'],'action':view['game']['actions'][0]},headers=headers)
+        assert r.status_code==200,r.text
+    assert r.json()['game']['finished']
+    with coach_history.database() as (db,p):
+        assert db.execute('SELECT COUNT(*) FROM game_events WHERE room=?',(room,)).fetchone()[0]==8

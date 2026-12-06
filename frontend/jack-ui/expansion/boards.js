@@ -25,11 +25,11 @@ function kings(data,card,selection,choose,act){
  return board;
 }
 function felt(data,card,format){
- const g=data.game,e=g.extra||{},trick=trickGames.has(data.kind);
+ const g=data.game,e=g.extra||{},trick=trickGames.has(data.kind)||data.community_game?.archetype==='trick_taking';
  const felt=el('div',undefined,'jack-expansion-felt'+(trick?' trick':''));
  const info=el('div',undefined,'jack-felt-info');
  if(trick){
-  const trump=e.Trump;info.append(el('strong',trump&&trump!=='None'?'Trump '+(suits[trump]||trump):'No trump'),el('small',e.Hierarchy?'Hierarchy: '+e.Hierarchy:'Follow suit'));
+  const trump=e.Trump;info.append(el('strong',trump&&trump!=='None'?'Trump '+(suits[trump]||trump):'No trump'),el('small',e.Hierarchy?'Hierarchy: '+e.Hierarchy:data.community_game&&!data.community_game.spec.follow_suit?'Any suit may be played':'Follow suit'));
   const visible=g.table?.length?g.table:e['Last trick']||[];
   const ring=el('div',undefined,'jack-trick-ring');
   const n=data.players.length;

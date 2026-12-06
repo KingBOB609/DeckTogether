@@ -136,7 +136,7 @@ function render(d,card,format,selected,choose,act){
   return result('Draw from the stock or discard, then select cards for a legal meld, layoff, or discard.');
  }
  const tricks=['spades','hearts','euchre','hog-it-pig-it','rat','german-whist','pitch','whist','oh-hell','bridge','piquet','pinochle'];
- if(tricks.includes(kind)){
+ if(tricks.includes(kind)||d.community_game?.archetype==='trick_taking'){
   const b=window.JACK_BOARDS.felt(d,card,format);return {board:b,used:['Last trick','Trump','Hierarchy',...(kind==='german-whist'?['Visible stock']:[]),...(kind==='euchre'?['Upcard']:[])],hint:'Play a highlighted card from your hand when it is your turn.'};
  }
  add(box('div',[...(g.stock?[stock()]:[]),...(g.discard?[discard()]:[])],'jt-row'));
