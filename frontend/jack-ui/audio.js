@@ -32,6 +32,7 @@ window.jackReplyAudio=(play,id,text)=>attachControls('reply-'+id,play,
 function update(message=''){for(const [name,c] of Object.entries(controls)){const selected=target===name;c.play.disabled=selected&&phase!=='idle';c.pause.disabled=!selected||!['playing','paused'].includes(phase);c.pause.textContent=selected&&phase==='paused'?'Resume':'Pause';c.stop.disabled=!selected||phase==='idle';c.status.textContent=selected?message:''}}
 function release(){if(playing){playing.pause();playing.onended=null;playing.onerror=null;playing.removeAttribute('src');playing=null;audio=null}if(objectURL){URL.revokeObjectURL(objectURL);objectURL=null}}
 function stopPlayback(){generation++;controller?.abort();controller=null;release();phase='idle';target=null;update()}
+window.jackClearReplyAudio=()=>{if(target?.startsWith('reply-'))stopPlayback();for(const k of Object.keys(controls))if(k.startsWith('reply-'))delete controls[k];update()};
 function pausePlayback(name){if(target!==name)return;if(phase==='playing'){playing?.pause();phase='paused';update('Paused')}else if(phase==='paused'){if(playing)playing.play().catch(()=>stopPlayback());phase='playing';update('Playing')}}
 function failed(name,message){
   stopPlayback();

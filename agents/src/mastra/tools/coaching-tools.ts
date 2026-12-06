@@ -38,7 +38,7 @@ const GAME_RULES: Record<string, { overview: string; coreRules: string[]; starte
       'Partners sit across from each other and bid how many tricks they expect to win.',
       'You must follow the led suit if able; otherwise you may play a Spade (trump) or discard.',
       'Spades cannot be led until broken (played off-suit) unless you only hold Spades.',
-      'Making your team bid scores 10 points per bid trick plus 1 point per overtrick (bag); missing costs points.',
+      'Making your team bid scores 10 per bid trick plus 1 per overtrick; missing loses 10 per bid trick. No nil or bag penalties. Full match to 500, quick match one hand.',
     ],
     starterTips: [
       'Avoid overtaking your partner when they are already winning the trick—save high cards for later.',
@@ -49,7 +49,8 @@ const GAME_RULES: Record<string, { overview: string; coreRules: string[]; starte
     overview: 'A fast 5-trick partnership game played with a 24-card deck (9 through Ace).',
     coreRules: [
       'The Jack of the trump suit is the highest card (Right Bower); the Jack of the same-color suit is second highest (Left Bower).',
-      'Players pass or order up/call trump; the calling team must win at least 3 of 5 tricks or get euchred.',
+      'The opening player chooses trump directly and leads. The seat rotates. No passing, upcard, ordering up, calling Next, or loners. The calling team needs 3 of 5 tricks.',
+      'A full match is to 10 points; quick match is one hand.',
       'Follow suit when able; trump beats non-trump.',
     ],
     starterTips: [
@@ -61,7 +62,7 @@ const GAME_RULES: Record<string, { overview: string; coreRules: string[]; starte
     overview: 'A 4-player trick-avoidance game where the lowest score wins.',
     coreRules: [
       'Each Heart taken in a trick counts as 1 penalty point; the Queen of Spades counts as 13.',
-      'Follow suit if able; Hearts cannot be led until broken.',
+      'No passing cards. Two of clubs opens each hand. Follow suit; hearts cannot be led before broken unless only hearts remain. Full match to 100 penalty points, lowest total wins; quick match one hand.',
       'Taking all 26 penalty points (Shooting the Moon) flips the penalty to opponents.',
     ],
     starterTips: [
@@ -73,7 +74,7 @@ const GAME_RULES: Record<string, { overview: string; coreRules: string[]; starte
     overview: 'Also called BS—a fast game of probability, reading patterns, and calculated challenges.',
     coreRules: [
       'Players take turns placing cards face down while declaring the required sequential rank.',
-      'Any player may challenge ("Call BS") if they think the declared cards do not match.',
+      'Only the next player may challenge (Call BS), or play exactly one card for the next rank. An empty hand wins only if the final claim survives.',
       'If the claim was a bluff, the player who played picks up the pile; if truthful, the challenger picks up the pile.',
     ],
     starterTips: [

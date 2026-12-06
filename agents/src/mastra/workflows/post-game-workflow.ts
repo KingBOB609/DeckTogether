@@ -16,6 +16,7 @@ const GameEventSchema = z.object({
   text: z.string(),
   kind: z.string(),
   timestamp: z.number().optional(),
+  hand: z.number().optional(),
   seat: z.number().optional(),
   card: z.string().optional(),
   bid: z.number().optional(),
@@ -45,11 +46,13 @@ const WorkflowInputSchema = z.object({
   tricks: z.array(z.number()),
   winners: z.array(z.number()),
   baseline: z.string(),
+  matchFormat: z.enum(["quick","full"]).optional(),
+  matchSummary: z.record(z.string(),z.unknown()).optional(),
   fallbackEvents: z.array(GameEventSchema).optional(),
   accountKey: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   authenticatedHistory: z.object({
     status: z.string(), same_game_rounds: z.number(), same_game_wins: z.number(),
-    recent_rounds: z.array(z.object({won:z.boolean(), points:z.number(), tricks:z.number(), metrics:MetricsSchema.partial(), date:z.string().optional()})),
+    recent_rounds: z.array(z.object({won:z.boolean(), points:z.number(), tricks:z.number(), metrics:MetricsSchema.partial(), date:z.string().optional(), schema_version:z.number().optional(), format:z.string().optional(), hands_completed:z.number().nullable().optional(), total_tricks:z.number().nullable().optional(), outcome:z.string().optional()})),
     source: z.enum(['tiger_data','sqlite']).optional(),
   }).optional(),
 });
@@ -147,7 +150,7 @@ const retrieveHistoryStep = createStep({
     const events = inputData.fallbackEvents ?? [];
     const history = inputData.authenticatedHistory;
     const historySource: 'tiger_data' | 'fallback' = history?.status === 'available' && history.source === 'tiger_data' ? 'tiger_data' : 'fallback';
-    const prev = history?.status === 'available' ? history.recent_rounds[0] ?? null : null;
+    const prev = history?.status === 'available' ? (inputData.matchFormat ? history.recent_rounds.find(r=>r.schema_version===2 && r.format===inputData.matchFormat) : history.recent_rounds[0]) ?? null : null;
     const priorGoals = await fetchAccountGoals(inputData.accountKey, inputData.gameKind, inputData.roomCode);
     const won = inputData.winners.includes(inputData.seat);
     const historyComparison: z.infer<typeof HistoryComparisonSchema> = {
@@ -287,7 +290,9 @@ const analyzeGameplayStep = createStep({
         historyComparison: inputData.historyComparison,
         authenticatedHistory: inputData.authenticatedHistory,
         keyDecisions: inputData.keyDecisions,
-        recentEvents: inputData.events.slice(-40),
+        matchSummary: inputData.matchSummary,
+        matchFormat: inputData.matchFormat,
+        recentEvents: inputData.events,
       },
       null,
       2
@@ -311,7 +316,7 @@ const analyzeGameplayStep = createStep({
           parsed.trendVsPrevious ||
           (inputData.historyComparison.previousGame
             ? 'Compared this round against your prior recorded game.'
-            : (inputData.authenticatedHistory?.status === 'available' ? 'This round establishes your recorded baseline.' : 'Prior-round history is unavailable.')),
+            : (inputData.authenticatedHistory?.status === 'available' ? 'No comparable recorded match of the same format was found.' : 'Prior-round history is unavailable.')),
         successfulStrategies: Array.isArray(parsed.successfulStrategies)
           ? parsed.successfulStrategies
           : [],
@@ -482,7 +487,9 @@ const verifyAndSaveStep = createStep({
           rawWinners: inputData.winners,
           historyComparison: inputData.historyComparison,
         authenticatedHistory: inputData.authenticatedHistory,
-          rawEvents: inputData.events.slice(-40),
+          matchSummary: inputData.matchSummary,
+          matchFormat: inputData.matchFormat,
+          rawEvents: inputData.events,
           draftCoaching: {
             gameplaySummary: inputData.gameplaySummary,
             trendVsPrevious: inputData.trendVsPrevious,

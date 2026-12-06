@@ -16,16 +16,21 @@ def value(card): return RANKS.index(card[0])
 def color(suit): return 'red' if suit in 'HD' else 'black'
 
 class Game:
-    def __init__(self, kind, rng=None):
+    def __init__(self, kind, rng=None, match_format="full"):
         if kind not in GAMES: raise ValueError('Unknown game')
         self.kind = kind
         self.rng = rng or random.Random()
+        if match_format not in ('full','quick'): raise ValueError('Invalid match format')
+        self.match_format = match_format
+        self.hand_summaries = []
+        self.total_tricks = [0]*4
+        self.draw = False
         self.points = [0]*4
         self.hand_number = 0
         self.events = []
         self.winners = []
         self.finished = False
-        self.metrics = [dict(plays=0, partner_already_winning=0, overtakes_partner=0, challenges=0, successful_challenges=0, truthful_plays=0, bluffs=0) for _ in range(4)]
+        self.metrics = [dict(plays=0, partner_already_winning=0, overtakes_partner=0, challenges=0, successful_challenges=0, truthful_plays=0, bluffs=0, avoidable_overtake_opportunities=0, avoidable_overtakes=0) for _ in range(4)]
         self.note('Game started.', 'start')
         self.deal()
 
@@ -46,7 +51,7 @@ class Game:
             self.note(f'Hand {self.hand_number} dealt.', 'deal')
 
     def note(self, text, kind='event', **data):
-        self.events.append(dict(seq=len(self.events)+1, text=text, kind=kind, timestamp=time.time(), **data))
+        self.events.append(dict(seq=len(self.events)+1, text=text, kind=kind, timestamp=time.time(), hand=self.hand_number or 1, **data))
 
     def effective_suit(self, c):
         if self.kind == 'euchre' and self.trump and c[0]=='J' and color(c[1])==color(self.trump): return self.trump
@@ -96,7 +101,12 @@ class Game:
             self.trump=action['suit']; self.maker=seat; self.phase='play'
             self.note(f'{who} calls {self.trump} as trump.','trump',seat=seat,suit=self.trump); return
         if self.kind=='cheat': return self.cheat_act(seat,action)
-        c=action['card']; self.hands[seat].remove(c); self.metrics[seat]['plays']+=1
+        c=action['card']
+        if self.kind in ('spades','euchre') and self.table and self.trick_winner()==(seat+2)%4:
+            if any(self.trick_winner(self.table+[(seat,a['card'])])!=seat for a in self.legal_actions(seat)):
+                self.metrics[seat]['avoidable_overtake_opportunities']+=1
+                self.metrics[seat]['avoidable_overtakes']+=int(self.trick_winner(self.table+[(seat,c)])==seat)
+        self.hands[seat].remove(c); self.metrics[seat]['plays']+=1
         if self.kind in ('spades','euchre') and self.table and self.trick_winner()==(seat+2)%4:
             self.metrics[seat]['partner_already_winning']+=1
             if self.trick_winner(self.table+[(seat,c)])==seat: self.metrics[seat]['overtakes_partner']+=1
@@ -104,7 +114,7 @@ class Game:
         if self.kind=='spades' and c[1]=='S' or self.kind=='hearts' and c[1]=='H': self.broken=True
         self.turn=(seat+1)%4
         if len(self.table)==4:
-            winner=self.trick_winner(); self.tricks[winner]+=1; self.turn=winner
+            winner=self.trick_winner(); self.tricks[winner]+=1; self.total_tricks[winner]+=1; self.turn=winner
             if self.kind=='hearts': self.hand_points[winner]+=sum((c[1]=='H')+13*(c=='QS') for _,c in self.table)
             self.last_trick=self.table[:]; self.table=[]
             self.note(f'Seat {winner+1} wins the trick.','trick',seat=winner)
@@ -145,11 +155,17 @@ class Game:
             reached = max(self.points)>=TARGET[self.kind]
             tied = len(winners)>(1 if self.kind=='hearts' else 2)
             self.note(f'Hand {self.hand_number} complete. Scores: '+', '.join(map(str,self.points)), 'hand_score')
-            if not reached or tied:
+            self.hand_summaries.append(dict(hand=self.hand_number, points=self.hand_points[:], tricks=self.tricks[:], bids=self.bids[:], trump=self.trump, maker=self.maker))
+            if self.match_format=='quick':
+                self.draw=tied
+                if tied: winners=[]
+            elif not reached or tied:
                 self.deal()
                 return
+        elif self.kind=='cheat':
+            self.hand_summaries.append(dict(hand=self.hand_number, points=self.hand_points[:], tricks=self.tricks[:], bids=self.bids[:], trump=None, maker=None))
         self.winners=winners; self.finished=True; self.phase='finished'
-        self.note('Game finished. '+('Tie game.' if len(winners)==4 else 'Winner: '+', '.join(f'Seat {i+1}' for i in winners)), 'finish')
+        self.note('Game finished. '+('Draw.' if self.draw else 'Winner: '+', '.join(f'Seat {i+1}' for i in winners)), 'finish')
 
     def bot_action(self, seat, difficulty):
         actions=self.legal_actions(seat)
@@ -187,7 +203,7 @@ class Game:
 
     def view(self, seat):
         return dict(kind=self.kind, phase=self.phase, turn=self.turn, hand=self.hands[seat][:], counts=[len(h) for h in self.hands],
-                    table=self.table, last_trick=self.last_trick, bids=self.bids, tricks=self.tricks, points=self.points, hand_number=self.hand_number,
+                    table=self.table, last_trick=self.last_trick, bids=self.bids, tricks=self.tricks, points=self.points, hand_number=self.hand_number, match_format=self.match_format, hands_completed=len(self.hand_summaries), total_tricks=self.total_tricks, draw=self.draw,
                     trump=self.trump, finished=self.finished,winners=self.winners,actions=self.legal_actions(seat),
                     claim_rank=RANKS[self.claim_index],pile_count=len(self.pile),
                     events=self.events[-400:], metrics=self.metrics[seat] if self.finished else None)

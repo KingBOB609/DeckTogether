@@ -170,6 +170,10 @@
   const log = panel.querySelector('#jack-log');
   const input = panel.querySelector('#jack-input');
   const form = panel.querySelector('#jack-form');
+  const send = panel.querySelector('#jack-send');
+  input.maxLength=1000;
+  let conversation=[], pendingRequest=false, generation=0, topic=null;
+  let owner=sessionStorage.getItem('jackAccountId')||'';
 
   function addMessage(text, role, meta) {
     const div = document.createElement('div');
@@ -203,9 +207,19 @@
     };
   }
 
+  window.jackResetAssistant=()=>{
+    generation++;pendingRequest=false;send.disabled=false;conversation=[];topic=null;owner=sessionStorage.getItem('jackAccountId')||'';
+    window.jackClearReplyAudio?.();log.replaceChildren();addMessage('Ask me about your gameplay, learning goals, strategy or PBM.','bot');input.value='';
+  };
+  window.jackOpenAssistant=(question,game)=>{
+    if((sessionStorage.getItem('jackAccountId')||'')!==owner)window.jackResetAssistant();
+    topic=game||null;panel.classList.add('open');if(question)input.value=question;input.focus();
+  };
   async function sendQuestion(question) {
     const text = question.trim();
-    if (!text) return;
+    if((sessionStorage.getItem('jackAccountId')||'')!==owner)window.jackResetAssistant();
+    if (!text||pendingRequest||text.length>1000) return;
+    pendingRequest=true;send.disabled=true;const requestGeneration=generation;
     addMessage(text, 'user');
     const pending = addMessage('Jack is checking your stats and coaching tools...', 'bot');
     const ctx = detectPlayerContext();
@@ -213,17 +227,20 @@
     try {
       const res = await fetch((window.DECK_API||'').replace(/\/$/,'')+'/api/ask-jack', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: text,
           playerName: ctx.playerName,
-          gameKind: typeof state!=='undefined' && state?.kind || ctx.gameKind,
-          ...(typeof state!=='undefined' && state?.game && typeof session!=='undefined' &&
+          gameKind: topic || (typeof state!=='undefined' && state?.kind) || ctx.gameKind,
+          conversation: conversation.slice(-8),
+          ...(!topic && typeof state!=='undefined' && state?.game && typeof session!=='undefined' &&
               session?.code===state.code && typeof ws!=='undefined' && ws?.readyState===WebSocket.OPEN
             ? {code:session.code,token:session.token} : {}),
         }),
       });
       const data = await res.json();
+      if(requestGeneration!==generation)return;
       if(!res.ok)throw new Error(data.detail||'Jack could not answer.');
       pending.remove();
       const toolLabel =
@@ -231,6 +248,7 @@
           ? `Tools used: ${data.toolsUsed.join(', ')} · ${data.source}`
           : data.source || 'Ask Jack';
       const reply=addMessage(data.reply || 'No response returned.', 'bot', toolLabel);
+      if(data.source!=='Unavailable'&&data.reply)conversation=[...conversation,{role:'user',text},{role:'assistant',text:data.reply.slice(0,1600)}].slice(-8);
       if(data.voiceId && window.jackReplyAudio){
         const listen=document.createElement('button');
         listen.type='button';
@@ -240,14 +258,12 @@
         window.jackReplyAudio(listen,data.voiceId,data.reply);
       }
     } catch (err) {
-      pending.remove();
-      addMessage(err.message||'Could not reach Jack right now.', 'bot');
-    }
+      if(requestGeneration===generation){pending.remove();addMessage(err.message||'Could not reach Jack right now.', 'bot');}
+    } finally {if(requestGeneration===generation){pendingRequest=false;send.disabled=false;}}
   }
 
   fab.addEventListener('click', () => {
-    panel.classList.toggle('open');
-    if (panel.classList.contains('open')) input.focus();
+    if(panel.classList.contains('open'))panel.classList.remove('open');else window.jackOpenAssistant();
   });
 
   panel.querySelector('#jack-close').addEventListener('click', () => {
@@ -260,6 +276,7 @@
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
+    if(pendingRequest)return;
     const q = input.value;
     input.value = '';
     sendQuestion(q);

@@ -24,7 +24,7 @@ def eligible(g, seat):
     badges = ['Round Complete']
     if seat in g.winners and len(g.winners) < 4:
         badges.append('Royal Victory')
-    if g.kind == 'euchre' and g.tricks[seat] + g.tricks[(seat+2)%4] == 5:
+    if g.kind == 'euchre' and (any(h['tricks'][seat]+h['tricks'][(seat+2)%4]==5 for h in g.hand_summaries) if getattr(g,'hand_summaries',[]) else g.tricks[seat]+g.tricks[(seat+2)%4]==5):
         badges.append('Perfect Partnership')
     if g.kind == 'hearts' and g.points[seat] == 0:
         badges.append('Heart of Steel')

@@ -6,11 +6,13 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Requ
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 import httpx
 from .games import Game, GAMES, LESSONS
-from . import coach_history as _jack_history
+from . import coach_history as _jack_history, match_records as _jack_matches
+from .game_rules import RULES, RULE_INSTRUCTION
+from . import learning as _jack_learning
 from . import accounts as _jack_accounts, tutorials as _jack_tutorials, coach_bridge as _jack_bridge
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -20,6 +22,7 @@ origins=os.getenv('FRONTEND_ORIGINS','http://localhost:8000,http://127.0.0.1:800
 app.add_middleware(CORSMiddleware,allow_origins=origins,allow_methods=['GET','POST'],allow_headers=['*'])
 ROOMS={}
 TURN_SECONDS=60
+DISCONNECT_GRACE=120
 
 @dataclass
 class Player:
@@ -46,10 +49,14 @@ class Room:
     saved:bool=False
     host:int=0
     tutorial:bool=False
+    match_format:str="full"
+    disconnect_tasks:dict=field(default_factory=dict)
+    checkpoint_hands:int=-1
 
 class Join(BaseModel):
     coach_identity: str = ""
     tutorial: bool = False
+    match_format: str = "full"
     name:str='Player'
     game:str='spades'
     difficulty:str='medium'
@@ -66,6 +73,7 @@ class AskJack(BaseModel):
     message:str
     playerName:str='Player'
     gameKind:str|None=None
+    conversation:list[dict[str,str]]=Field(default_factory=list,max_length=8)
     code:str|None=None
     token:str|None=None
 
@@ -111,6 +119,8 @@ def join_room(r,name):
     return dict(code=r.code,token=p.token,seat=i)
 
 def join_account(r,req,account):
+    if account and any(p and not p.bot and getattr(p,"account_id",None)==account["id"] for p in r.players):
+        raise HTTPException(409,"You already have a seat at this table")
     result=_jack_history.join(join_room,r,account['name'] if account else req.name,'' if account else req.coach_identity)
     if account:
         p=r.players[result['seat']];p.account_id=account['id'];p.avatar=account['avatar'];p.coach_profile_hash=_jack_accounts.digest('account:'+account['id'])
@@ -120,7 +130,7 @@ async def broadcast(r):
     for i,p in enumerate(r.players):
         if p and p.ws:
             try:
-                await p.ws.send_json(dict(type='state',code=r.code,kind=r.kind,difficulty=r.difficulty,public=r.public,seat=i,host=r.host,
+                await p.ws.send_json(dict(type='state',code=r.code,kind=r.kind,difficulty=r.difficulty,public=r.public,seat=i,host=r.host,match_format=r.match_format,
                     players=[dict(name=x.name,bot=x.bot,online=bool(x.ws) or x.bot,avatar=getattr(x,"avatar",None)) if x else None for x in r.players],
                     tutorial=_jack_tutorials.view(r.game) if r.tutorial and r.game else None,
                     game=r.game.view(i) if r.game else None,deadline=r.deadline,chat=r.chat[-40:]))
@@ -162,7 +172,7 @@ async def scheduled_move(r, delay):
         else:
             timeout_move(g)
         schedule_turn(r)
-        if g.finished: await asyncio.to_thread(save_events,r)
+        await checkpoint_turn(r)
         await broadcast(r)
 
 def schedule_turn(r):
@@ -174,18 +184,62 @@ def schedule_turn(r):
     if not bot: r.deadline=time.time()+TURN_SECONDS
     r.bot_task=asyncio.create_task(scheduled_move(r, .55 if bot else TURN_SECONDS))
 
+async def checkpoint_turn(r):
+    if r.tutorial or not r.game: return
+    if r.game.finished:
+        await asyncio.to_thread(save_events,r)
+    elif r.checkpoint_hands!=len(r.game.hand_summaries):
+        if await asyncio.to_thread(_jack_matches.checkpoint,r):r.checkpoint_hands=len(r.game.hand_summaries)
+
+async def leave_seat(r,i):
+    # Persist forfeiture before dropping the player's identity. On DB failure, leave the seat intact.
+    p=r.players[i]
+    if not p or p.bot:return True
+    if r.game and r.game.finished:
+        await asyncio.to_thread(save_events,r)
+        if not r.tutorial and getattr(p,'coach_profile_hash',None) and not getattr(r,'_coach_saved',False):return False
+    if r.game and not r.game.finished and not r.tutorial:
+        if not await asyncio.to_thread(_jack_matches.checkpoint,r,i,'forfeit'):return False
+        r.game.note(f'Seat {i+1} forfeited; a bot may finish the table.', 'forfeit',seat=i)
+    pending=r.disconnect_tasks.pop(i,None)
+    if pending and pending is not asyncio.current_task():pending.cancel()
+    r.players[i]=Player(f'Bot {i+1}',bot=True) if r.game else None
+    active=[k for k,x in enumerate(r.players) if x and not x.bot]
+    if not active:
+        ROOMS.pop(r.code,None)
+        if r.bot_task and r.bot_task is not asyncio.current_task():r.bot_task.cancel()
+        for t in r.disconnect_tasks.values():
+            if t is not asyncio.current_task():t.cancel()
+        r.disconnect_tasks.clear()
+    else:
+        if i==r.host:r.host=active[0]
+        if r.game and i==r.game.turn:schedule_turn(r)
+    return True
+
+async def disconnect_after(r,i,p):
+    await asyncio.sleep(DISCONNECT_GRACE)
+    # Retry storage failure without erasing the account's seat. Reconnect cancels this task.
+    while True:
+        async with r.lock:
+            if ROOMS.get(r.code) is not r or r.players[i] is not p or p.ws:return
+            if await leave_seat(r,i):
+                await broadcast(r)
+                return
+        await asyncio.sleep(15)
+
 @app.get('/api/health')
-def health(): return {'ok':True,'mastra':bool(_jack_bridge.agent_url()),'mastra_workflow':bool(_jack_bridge.workflow_url()),'gemini':bool(os.getenv('GEMINI_API_KEY') and os.getenv('GEMINI_MODEL')),'elevenlabs':bool(os.getenv('ELEVENLABS_API_KEY') and os.getenv('ELEVENLABS_VOICE_ID')),'tiger_data':bool(os.getenv('DATABASE_URL'))}
+def health(): return {'ok':True,'version':'1.4.0','mastra':bool(_jack_bridge.agent_url()),'mastra_workflow':bool(_jack_bridge.workflow_url()),'gemini':bool(os.getenv('GEMINI_API_KEY') and os.getenv('GEMINI_MODEL')),'elevenlabs':bool(os.getenv('ELEVENLABS_API_KEY') and os.getenv('ELEVENLABS_VOICE_ID')),'tiger_data':bool(os.getenv('DATABASE_URL'))}
 
 @app.post('/api/create')
 async def create(req:Join, request:Request):
     _jack_accounts.check_origin(request)
     account=await asyncio.to_thread(_jack_accounts.current,request,_jack_accounts.require_account())
+    if req.match_format not in ('full','quick'):raise HTTPException(400,'Invalid match format')
     if req.game not in GAMES or req.difficulty not in ('easy','medium','hard'): raise HTTPException(400,'Invalid game or difficulty')
     if len(ROOMS)>=300: raise HTTPException(503,'Demo server room limit reached')
     code=secrets.token_hex(3).upper()
     while code in ROOMS: code=secrets.token_hex(3).upper()
-    r=Room(code,req.game,req.difficulty,req.public and not req.tutorial);r.tutorial=req.tutorial; ROOMS[code]=r
+    r=Room(code,req.game,req.difficulty,req.public and not req.tutorial);r.tutorial=req.tutorial; r.match_format="full" if req.tutorial or req.game=="cheat" else req.match_format; ROOMS[code]=r
     return join_account(r,req,account)
 
 @app.post('/api/join')
@@ -203,8 +257,10 @@ async def match(req:Join, request:Request):
     _jack_accounts.check_origin(request)
     account=await asyncio.to_thread(_jack_accounts.current,request,_jack_accounts.require_account())
     req.tutorial=False
+    if req.match_format not in ("full","quick"):raise HTTPException(400,"Invalid match format")
+    if req.game=="cheat":req.match_format="full"
     for r in list(ROOMS.values()):
-        if r.public and r.kind==req.game and r.difficulty==req.difficulty:
+        if r.public and r.kind==req.game and r.difficulty==req.difficulty and r.match_format==req.match_format:
             async with r.lock:
                 if not r.game and None in r.players:
                     if await asyncio.to_thread(_jack_accounts.blocked,account,r):continue
@@ -221,18 +277,25 @@ async def socket(ws:WebSocket,code:str):
         r=get_room(code); i=seat_for(r,str(auth.get('token',''))); p=r.players[i]
         async with r.lock:
             if p.ws and p.ws is not ws: await p.ws.close(code=1000)
+            pending=r.disconnect_tasks.pop(i,None)
+            if pending:pending.cancel()
             p.ws=ws; await broadcast(r)
         while True:
             msg=await ws.receive_json()
             if not isinstance(msg,dict): continue
             async with r.lock:
+                if r.players[i] is not p or p.ws is not ws:break
                 try:
                     typ=msg.get('type')
                     if typ=='start':
                         if i!=r.host or r.game: raise ValueError('Only the host can start a waiting room.')
                         for k,x in enumerate(r.players):
                             if x is None:r.players[k]=Player(f'Bot {k+1}',bot=True)
-                        r.game=_jack_tutorials.start(r.kind) if r.tutorial else Game(r.kind)
+                        r.game=_jack_tutorials.start(r.kind) if r.tutorial else Game(r.kind,match_format=r.match_format)
+                        if not r.tutorial and not await asyncio.to_thread(_jack_matches.checkpoint,r):
+                            r.game=None
+                            raise ValueError("Match storage unavailable; try starting again.")
+                        r.checkpoint_hands=0
                     elif typ=='move':
                         if not r.game: raise ValueError('Start the game first.')
                         if r.tutorial:_jack_tutorials.advance(r.game,msg.get('action'))
@@ -246,23 +309,11 @@ async def socket(ws:WebSocket,code:str):
                         text=str(msg.get('text','')).strip()[:240]
                         if text:r.chat.append(dict(name=p.name,text=text)); r.chat=r.chat[-40:]
                     elif typ=='leave':
-                        if r.game and r.game.finished:await asyncio.to_thread(save_events,r)
-                        if not r.game:
-                            r.players[i]=None
-                            active=[k for k,x in enumerate(r.players) if x and not x.bot]
-                            if active:r.host=active[0] if i==r.host else r.host
-                            else:ROOMS.pop(r.code,None)
-                        else:
-                            r.players[i]=Player(f'Bot {i+1}',bot=True)
-                            if not any(x and not x.bot for x in r.players):
-                                ROOMS.pop(r.code,None)
-                                if r.bot_task:r.bot_task.cancel()
-                                break
-                        if r.game and i==r.game.turn: schedule_turn(r)
+                        if not await leave_seat(r,i):raise ValueError('Could not save the result yet; try again.')
                         await broadcast(r); break
                     else: raise ValueError('Unknown action.')
                     if typ in ('start','move'): schedule_turn(r)
-                    if r.game and r.game.finished: await asyncio.to_thread(save_events,r)
+                    await checkpoint_turn(r)
                     await broadcast(r)
                 except ValueError as exc: await ws.send_json(dict(type='error',message=str(exc)))
     except (HTTPException,asyncio.TimeoutError):
@@ -271,22 +322,37 @@ async def socket(ws:WebSocket,code:str):
     finally:
         if r and p and p.ws is ws:
             async with r.lock:
-                p.ws=None; await broadcast(r)
+                if r.players[i] is p and p.ws is ws:
+                    p.ws=None
+                    pending=r.disconnect_tasks.get(i)
+                    if pending:pending.cancel()
+                    r.disconnect_tasks[i]=asyncio.create_task(disconnect_after(r,i,p))
+                    await broadcast(r)
 
 
 def base_report(r,i):
     g=r.game; m=g.metrics[i]; won=i in g.winners
-    lead='You were among the winners.' if won else 'You finished the game; use this round as practice.'
+    lead="The match ended in a draw." if getattr(g,"draw",False) else 'You were among the winners.' if won else 'You finished the game; use this round as practice.'
     if g.kind in ('spades','euchre'):
         note=f'Your partner was already winning on {m["partner_already_winning"]} of your turns; you overtook them {m["overtakes_partner"]} times. Overtaking is sometimes necessary, so review the context rather than treating this as a mistake count.'
         lesson='Comparative advantage and vision: look for chances to preserve useful cards when your teammate is already in a strong position.'
     elif g.kind=='hearts':
-        note=f'You captured {g.tricks[i]} tricks and finished with {g.points[i]} penalty points under this round’s scoring rules.'
+        note=f'You captured {sum(h["tricks"][i] for h in g.hand_summaries) if g.hand_summaries else g.tricks[i]} tricks and finished with {g.points[i]} penalty points under this round’s scoring rules.'
         lesson='Knowledge: observe which cards have been played, then adapt as new information arrives.'
     else:
         note=f'You made {m["challenges"]} challenges, {m["successful_challenges"]} of which identified a bluff. Bluffing is part of this game, not a measure of real-life honesty.'
         lesson='Knowledge: distinguish evidence from assumptions before challenging a claim.'
     return f'{lead}\n\n{note}\n\n{lesson}\n\nNext round: choose one tactic to test, then reflect on its outcome.'
+
+def match_evidence(g,i):
+    summary=_jack_matches.summary(g,i)
+    hands=summary.get('hand_summaries',[])
+    if len(hands)>60:summary=dict(summary,hand_summaries=hands[:15]+hands[-45:],hand_summaries_omitted=len(hands)-60)
+    # Spread pivotal events across the whole match, then include the latest public events.
+    pivotal=[e for e in g.events if e['kind'] in ('bid','trump','challenge','hand_score','forfeit') or (e['kind']=='trick' and e.get('seat')==i)]
+    if len(pivotal)>70:pivotal=[pivotal[j*(len(pivotal)-1)//69] for j in range(70)]
+    events=sorted({e['seq']:e for e in pivotal+g.events[-30:]}.values(),key=lambda e:e['seq'])
+    return summary,events
 
 @app.post('/api/report')
 async def report(req:Auth):
@@ -299,11 +365,14 @@ async def report(req:Auth):
         text=_jack_history.baseline(base_report(r,i), _jack_history_context); source='Rule-based coach'
         key=os.getenv('GEMINI_API_KEY'); model=os.getenv('GEMINI_MODEL'); g=r.game
         key_decisions=[]; pbm_principles=[]; learning_goal=''; history_comparison=None; verified=False
+        summary,evidence=match_evidence(g,i)
+        match_tricks=[sum(h['tricks'][j] for h in g.hand_summaries) for j in range(4)] if g.hand_summaries else g.tricks
+        evidence_text='\n'+RULE_INSTRUCTION+'\n'+RULES[g.kind]+'\nMATCH EVIDENCE: '+json.dumps(summary)
         # Keep the teammate's structured workflow input schema; history travels in baseline.
         payload={'inputData':{'roomCode':r.code,'gameKind':g.kind,'seat':i,
             'playerName':r.players[i].name if getattr(r.players[i],'account_id',None) else f'Seat {i+1}',
-            'metrics':g.metrics[i],'points':g.points,'tricks':g.tricks,'winners':g.winners,
-            'baseline':text,'fallbackEvents':g.events[-100:]}}
+            'metrics':g.metrics[i],'points':g.points,'tricks':match_tricks,'winners':g.winners,
+            'baseline':text+evidence_text,'fallbackEvents':evidence,'matchFormat':g.match_format,'matchSummary':summary}}
         # Mastra consumes the same account-scoped history as the Python coach.
         payload['inputData']['authenticatedHistory'] = dict(_jack_history_context,
             source='tiger_data' if os.getenv('DATABASE_URL') else 'sqlite')
@@ -331,19 +400,19 @@ async def report(req:Auth):
                 except (ValueError,TypeError):pass
             source=' → '.join(parts)
         else:
-            bridge_prompt='Give a concise card game reflection: observation, PBM connection and next experiment. Use only evidence, no personality claims. '+json.dumps(dict(game=g.kind,seat=i,metrics=g.metrics[i],points=g.points,tricks=g.tricks,winners=g.winners,events=g.events[-100:],baseline=text))+_jack_history.instruction(_jack_history_context)
+            bridge_prompt='Give a concise card game reflection: observation, PBM connection and next experiment. Use only evidence, no personality claims. '+json.dumps(dict(game=g.kind,seat=i,metrics=g.metrics[i],points=g.points,tricks=match_tricks,winners=g.winners,events=evidence,baseline=text+evidence_text,match_summary=summary))+_jack_history.instruction(_jack_history_context)
             mastra_answer=await _jack_bridge.mastra(bridge_prompt)
             if mastra_answer:text=mastra_answer;source='Mastra'
         if not mastra_answer and key and model:
             prompt=('You are an educational card game coach. Give 3 short actionable paragraphs: observation, PBM connection, next-round experiment. Use only the supplied evidence; do not invent moves or infer personality, and distinguish game bluffing from real-life honesty. '
-                    +json.dumps(dict(game=g.kind,seat=i,metrics=g.metrics[i],points=g.points,tricks=g.tricks,winners=g.winners,events=g.events[-100:],baseline=text)))
+                    +json.dumps(dict(game=g.kind,seat=i,metrics=g.metrics[i],points=g.points,tricks=match_tricks,winners=g.winners,events=evidence,baseline=text+evidence_text,match_summary=summary)))
             try:
                 async with httpx.AsyncClient(timeout=20) as c:
                     res=await c.post(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',headers={'x-goog-api-key':key},json=_jack_history.augment({'contents':[{'parts':[{'text':prompt}]}]}, _jack_history_context)); res.raise_for_status()
                     answer=' '.join(p['text'] for p in res.json()['candidates'][0]['content']['parts'] if 'text' in p and not p.get('thought'))
                     if answer.strip():text=answer[:3500];source='Gemini (direct fallback)' if _jack_bridge.agent_url() or _jack_bridge.workflow_url() else 'Gemini'
             except Exception as exc: print('Gemini fallback:',type(exc).__name__)
-        r.reports[i]=_jack_history.annotate(dict(text=text,source=source,metrics=g.metrics[i],won=i in g.winners,game=g.kind,room=r.code,keyDecisions=key_decisions,pbmPrinciples=pbm_principles,learningGoal=learning_goal,historyComparison=history_comparison,verified=verified), _jack_history_context)
+        r.reports[i]=_jack_history.annotate(dict(text=text,source=source,metrics=g.metrics[i],won=i in g.winners,draw=g.draw,match_format=g.match_format,hands_completed=summary.get("hands_completed"),match_summary=summary,game=g.kind,room=r.code,keyDecisions=key_decisions,pbmPrinciples=pbm_principles,learningGoal=learning_goal,historyComparison=history_comparison,verified=verified), _jack_history_context)
         return r.reports[i]
 
 @app.post('/api/ask-jack')
@@ -363,6 +432,9 @@ async def ask_jack(req:AskJack, request:Request):
         game=r.kind
         if r.game:live=r.game.view(i)
     history=await asyncio.to_thread(_jack_bridge.profile_history,identity,game[:40] or None)
+    if account:
+        history['learning_journey']=await asyncio.to_thread(_jack_learning.coach_context,identity,game[:40])
+    history['conversation_context']=[{'role':item['role'],'text':item['text'][:1600]} for item in req.conversation if item.get('role') in ('user','assistant') and item.get('text')]
     data=await _jack_bridge.ask(msg,game[:40],history,live=live)
     if data.get('source')!='Unavailable' and data.get('text'):
         now=time.monotonic()
@@ -435,5 +507,6 @@ async def jack_invite(data:_jack_accounts.InviteRequest, request:Request):
         return await asyncio.to_thread(_jack_accounts.send_invite,a,data,r)
 
 app.include_router(_jack_accounts.router)
+app.include_router(_jack_learning.router)
 
 app.mount('/',StaticFiles(directory=ROOT/'frontend',html=True),name='frontend')
