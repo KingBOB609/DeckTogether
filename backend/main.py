@@ -314,7 +314,11 @@ async def disconnect_after(r,i,p):
         await asyncio.sleep(15)
 
 @app.get('/api/health')
-def health(): return {'ok':True,'version':'1.6.3','mastra':bool(_jack_bridge.agent_url()),'mastra_workflow':bool(_jack_bridge.workflow_url()),'gemini':bool(os.getenv('GEMINI_API_KEY') and os.getenv('GEMINI_MODEL')),'elevenlabs':bool(os.getenv('ELEVENLABS_API_KEY') and os.getenv('ELEVENLABS_VOICE_ID')),'tiger_data':bool(os.getenv('DATABASE_URL'))}
+def health(): return {'ok':True,'version':'1.6.4','mastra':bool(_jack_bridge.agent_url()),'mastra_workflow':bool(_jack_bridge.workflow_url()),'gemini':bool(os.getenv('GEMINI_API_KEY') and os.getenv('GEMINI_MODEL')),'elevenlabs':bool(os.getenv('ELEVENLABS_API_KEY') and os.getenv('ELEVENLABS_VOICE_ID')),'tiger_data':bool(os.getenv('DATABASE_URL'))}
+
+# Public aggregate analytics; keep SQL and cache logic in its own module.
+from .analytics import router as analytics_router
+app.include_router(analytics_router)
 
 @app.post('/api/create')
 async def create(req:Join, request:Request):
