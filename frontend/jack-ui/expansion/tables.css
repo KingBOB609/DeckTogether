@@ -1,0 +1,46 @@
+/* v1.6.3: shared playing-card appearance and game-specific felt surfaces. */
+body.jack .jt-board{display:flex;flex-direction:column;gap:12px;max-width:100%;min-width:0;overflow-x:auto;padding:16px}
+.jt-board .jt-label,.jt-board .jt-zone>strong,.jt-board .jt-zone>small,.jt-board .jt-target small{color:#effff6}
+.jt-board .jt-zone{min-width:0;padding:8px;border:1px solid #c1ead140;border-radius:9px;display:flex;flex-direction:column;gap:8px;align-items:center}
+.jt-row,.jt-cards,.jt-foundations{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:9px}
+.jt-zone .expansion-values{justify-content:center}
+body.jack .expansion-card{width:58px;min-width:44px;height:82px;min-height:60px;box-sizing:border-box;position:relative;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-family:Georgia,serif}
+.jack-card-rank{align-self:flex-start;font:700 .8rem Arial,sans-serif;line-height:1}
+.jack-card-suit{font:700 1.7rem Georgia,serif;line-height:1}
+body.jack .expansion-card.back{background:repeating-linear-gradient(45deg,#512888,#512888 5px,#70439e 5px,#70439e 7px)!important;color:#f4eaff!important;outline:1px solid #cab3e3;outline-offset:-5px}
+body.jack .jt-target{background:transparent!important;box-shadow:none!important;border:1px dashed #d4e9d270!important;border-radius:9px!important;color:white!important;display:flex;flex-direction:column;align-items:center;gap:4px;padding:4px!important;min-width:0;max-width:100%}
+body.jack .jt-target:disabled{opacity:1!important;cursor:default}
+body.jack .jt-target:not(:disabled):hover,body.jack .jt-target.legal{border-color:#f8dc80!important;background:#ffe19319!important}
+body.jack .jt-target.selected{border-color:#d6baff!important;outline:2px solid #d6baff}
+.jt-target small{font-size:.65rem;max-width:120px;text-align:center;white-space:normal}
+.jt-sol-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.jt-waste{display:flex;align-items:center;gap:3px;flex-wrap:wrap}
+.jt-tableau{display:grid;gap:8px;align-items:start;width:100%}
+.jt-tableau.seven{grid-template-columns:repeat(7,minmax(44px,1fr));min-width:380px}
+.jt-tableau.four{grid-template-columns:repeat(4,minmax(44px,1fr))}
+.jt-column{display:flex;flex-direction:column;align-items:center;min-width:0;padding:4px 0 8px}
+.jt-column .jt-target{padding:0!important;border:0!important;min-height:30px}
+.jt-column .jt-target+.jt-target{margin-top:-48px}
+.jt-column .jt-target:last-child{margin-bottom:0}
+.jt-column .jt-target:focus-visible{z-index:2;outline:3px solid #f8dc80}
+.jt-memory{display:grid;grid-template-columns:repeat(13,minmax(0,1fr));gap:4px;width:100%}
+.jt-memory .jt-target{padding:1px!important}
+.jt-memory .expansion-card{width:100%;min-width:0;height:62px;min-height:42px}
+.jt-grid{display:grid;gap:5px;justify-content:center}
+.jt-grid.six{grid-template-columns:repeat(3,minmax(44px,72px))}
+.jt-grid.four{grid-template-columns:repeat(2,minmax(44px,72px))}
+.jt-grid.ten{grid-template-columns:repeat(5,minmax(44px,72px))}
+.jt-pot{font-size:1.25rem;text-align:center}
+.jt-durak-pair{display:flex;align-items:center;gap:1px}
+.jt-durak-pair .expansion-card+ .expansion-card{margin-left:-16px;transform:translateY(8px)}
+.jt-seated{display:flex;flex-direction:column;gap:5px;min-width:0}
+.jt-opponents{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}
+.jt-own{display:flex;justify-content:center}
+.jt-own .expansion-seat{min-width:120px}
+.jt-opponent-cards{display:flex;justify-content:center;margin:4px 0;min-width:0}
+body.jack .jt-opponent-cards .expansion-card{width:24px;min-width:24px;height:34px;min-height:34px;padding:1px!important;font-size:.65rem}
+.jt-opponent-cards .expansion-card+.expansion-card{margin-left:-12px}
+.jt-seated .jack-expansion-felt,.jt-seated .jack-kings-board{width:min(100%,900px);box-sizing:border-box;margin:8px auto}
+body.jack .expansion-hand{justify-content:center;gap:5px}
+body.jack .expansion-hand .expansion-card:not(:disabled):hover{transform:translateY(-5px)}
+@media(max-width:700px){body.jack .jt-board{padding:7px}.jt-memory{grid-template-columns:repeat(7,minmax(0,1fr))}.jt-tableau.seven .expansion-card{width:42px;min-width:38px;height:62px;min-height:50px;padding:3px!important}.jt-tableau.seven .jt-target+.jt-target{margin-top:-35px}.jt-opponents{grid-template-columns:repeat(auto-fit,minmax(95px,1fr))}.jt-board .jt-zone{padding:4px}.jt-memory .jt-target small{font-size:.6rem}}
