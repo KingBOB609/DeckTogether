@@ -1,0 +1,39 @@
+/* v1.6.1 compact catalog and table boards. */
+body.jack .jack-compact-catalog{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,170px),1fr));gap:12px;align-items:stretch}
+body.jack .jack-tile-wrap{position:relative;min-width:0;display:flex}
+body.jack .jack-tile-wrap .jack-tile{width:100%;min-height:190px;aspect-ratio:auto;padding:29px 10px 12px!important;gap:5px}
+body.jack .jack-tile-wrap:nth-child(even) .jack-tile{background:radial-gradient(ellipse at 50% 30%,#fff,#e4d9f0 75%,#c8b3e0)!important;color:#301b46!important}
+body.jack .jack-tile-wrap .jack-symbol{font-size:clamp(1.8rem,3vw,2.8rem);line-height:1.1}
+body.jack .jack-tile-wrap .jack-tile strong{font-size:1.13rem;margin:5px 0;overflow-wrap:anywhere}
+body.jack .jack-tile-tags{display:flex;flex-wrap:wrap;justify-content:center;gap:4px;max-width:100%;margin-top:auto}
+body.jack .jack-tile-tags small{font-size:.65rem;padding:3px 6px;white-space:normal;line-height:1.2;text-align:center}
+body.jack .jack-favorite-star{position:absolute;z-index:2;right:7px;top:7px;padding:0!important;width:34px;height:34px;display:grid;place-items:center;font-size:1.5rem;line-height:1;background:#fff!important;color:#512888!important;border:1px solid #9d7ac0;box-shadow:0 1px 4px #160e2440}
+body.jack .jack-favorite-star[aria-pressed=true]{color:#9a6500!important;background:#fff4d6!important}
+body.jack .jack-catalog-tools{position:sticky;top:0;z-index:12;padding:9px;border-radius:10px;background:#f4eff9;box-shadow:0 3px 10px #1d102f18}
+body.jack.jack-dark .jack-catalog-tools{background:#261b33}
+body.jack .jack-catalog-tools label{display:flex;align-items:center;gap:5px;margin:0;white-space:nowrap}
+body.jack .jack-catalog-tools input[type=checkbox]{flex:none;min-width:0;margin:0}
+body.jack .jack-expansion-felt,body.jack .jack-kings-board{background:radial-gradient(ellipse at center,#247650,#103e2d 80%);border:6px solid #674b2e;box-shadow:0 0 0 3px #b598c9,inset 0 0 20px #09271c80;color:white;border-radius:34px;margin:16px auto;padding:14px;min-height:210px;max-width:900px}
+.jack-felt-info{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:9px;text-align:center;color:#fff}
+.jack-felt-info small,.jack-felt-pile small{color:#e2f2e9}
+.jack-trick-ring{position:relative;min-height:300px}
+.jack-felt-played{position:absolute;left:var(--x);top:var(--y);transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:4px;max-width:108px;text-align:center;color:white;font-size:.78rem}
+.jack-felt-played span:last-child{max-width:100%;overflow-wrap:anywhere}
+.jack-felt-empty{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center}
+.jack-felt-center{min-height:180px;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:20px}
+.jack-felt-pile{display:flex;flex-direction:column;align-items:center;gap:5px}
+body.jack .jack-kings-board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:center;max-width:660px;border-radius:26px}
+body.jack .jack-kings-slot{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;min-width:0;padding:6px!important;background:#123e2c90!important;border:2px dashed #b3cbbc80!important;box-shadow:none!important;color:#fff!important;min-height:105px}
+body.jack .jack-kings-slot:disabled{opacity:1!important;cursor:default}
+body.jack .jack-kings-slot.corner{border-color:#d8b46b90!important}
+body.jack .jack-kings-slot.target{border:2px solid #ffda75!important;background:#306a42!important;box-shadow:0 0 0 2px #ffd76f70!important}
+body.jack .jack-kings-slot.selected{border-color:#c4a1ff!important;box-shadow:0 0 0 3px #c4a1ff80!important}
+.jack-pile-label{font-size:.68rem;line-height:1.2;color:#fff}
+.jack-kings-stack{position:relative;display:block;width:46px;height:calc(62px + (var(--stack-size,1) - 1)*14px);min-height:62px;margin-top:4px}
+body.jack .jack-kings-stack .expansion-card{position:absolute;left:0;top:calc(var(--stack-i,0)*14px);width:46px;height:62px;min-width:0;min-height:0;box-sizing:border-box;justify-content:flex-start;align-items:flex-start;font-size:.88rem}
+.jack-empty-slot{display:grid;place-items:center;height:62px;border:1px dashed #e0ddc8;border-radius:6px;color:#e4d6b0;font-size:1.4rem}
+.jack-kings-slot.nw{grid-area:1/1}.jack-kings-slot.north{grid-area:1/2}.jack-kings-slot.ne{grid-area:1/3}.jack-kings-slot.west{grid-area:2/1}.jack-kings-slot.east{grid-area:2/3}.jack-kings-slot.sw{grid-area:3/1}.jack-kings-slot.south{grid-area:3/2}.jack-kings-slot.se{grid-area:3/3}
+body.jack .jack-kings-stock{grid-area:2/2;background:transparent!important;border:0!important;box-shadow:none!important;display:flex;flex-direction:column;align-items:center;gap:5px;color:#fff!important;padding:4px!important}
+body.jack .jack-kings-stock:disabled{opacity:.85!important;cursor:default}
+body.jack .jack-kings-stock>span:last-child{font-size:.75rem}
+@media(max-width:650px){body.jack .jack-compact-catalog{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}body.jack .jack-tile-wrap .jack-tile{min-height:176px;padding:28px 5px 8px!important}body.jack .jack-catalog-tools{position:static}body.jack .jack-kings-board{gap:4px;padding:6px;border-width:4px}.jack-trick-ring{min-height:240px}.jack-felt-played{max-width:75px}}
